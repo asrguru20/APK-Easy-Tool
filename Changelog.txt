@@ -1,3 +1,9 @@
+v1.68 (2026-11-29)
+- Remove ads finds the app's own ads configured in Firebase Remote Config (keys like home_screen_ads, show_ads, banner_..., read directly or through an app wrapper) and switches them off; listed separately, restorable
+- Regression tests for it
+
+-------------------------------------------------
+
 v1.67 (2026-11-29)
 - Remove ads also hides the ad boxes in the layouts (banner AdView, native ad cards), so no empty space with an "Ad" badge is left
 - Remove ads shows clearly what is done: SDKs marked "ads disabled", green status, a result message with what changed; running it again changes nothing
