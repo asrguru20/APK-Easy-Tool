@@ -144,5 +144,26 @@ Check 'ads: second run changes nothing' ($r2.Methods -eq 0 -and $r2.Layouts -eq 
 Check 'ads: restore brings code and layouts back' (([IO.File]::ReadAllText("$sm\BaseAdView.smali") -eq $smali) -and ([IO.File]::ReadAllText("$lay\ad_card.xml") -eq $card) -and ([IO.File]::ReadAllText("$lay\page.xml") -eq $page))
 Check 'ads: SDK active again after restore' (-not [APKEasyTool.AdRemover]::Detect($p)[0].Disabled)
 
+# ---------- App's own ads from Firebase Remote Config ----------
+$p = NewProject
+$app = Join-Path $p 'smali_classes2\com\example\app'
+New-Item -ItemType Directory -Path $app | Out-Null
+$act = ".class public Lcom/example/app/Main;`n.super Ljava/lang/Object;`n`n.method public load()V`n    .locals 3`n" +
+       "    const-string v0, `"home_screen_ads`"`n`n    invoke-virtual {v1, v0}, Lcom/example/app/RemoteConfigClass;->getString(Ljava/lang/String;)Ljava/lang/String;`n" +
+       "    const-string v2, `"welcome_title`"`n    invoke-virtual {v1, v2}, Lcom/google/firebase/remoteconfig/FirebaseRemoteConfig;->getString(Ljava/lang/String;)Ljava/lang/String;`n" +
+       "    return-void`n.end method`n"
+[IO.File]::WriteAllText("$app\Main.smali", $act, $utf8)
+$found = [APKEasyTool.AdRemover]::Detect($p)
+$own = New-Object 'System.Collections.Generic.List[APKEasyTool.AdRemover+AdSdk]'
+foreach ($x in $found) { if ($x.RemoteKeys -ne $null) { $own.Add($x) } }
+Check 'own ads: remote-config ad key found (also through an app wrapper)' ($own.Count -eq 1 -and $own[0].RemoteKeys.Contains('home_screen_ads') -and -not $own[0].RemoteKeys.Contains('welcome_title'))
+$r = [APKEasyTool.AdRemover]::Remove($p, $own, $null)
+$out = [IO.File]::ReadAllText("$app\Main.smali")
+Check 'own ads: key switched off, other keys untouched' ($r.RemoteKeys -eq 1 -and $out.Contains('"aet_off_home_screen_ads"') -and $out.Contains('"welcome_title"'))
+$again = [APKEasyTool.AdRemover]::Detect($p) | Where-Object { $_.RemoteKeys -ne $null }
+Check 'own ads: still listed and shown as disabled' ($again -and $again.Disabled -and $again.RemoteKeys.Contains('home_screen_ads'))
+[APKEasyTool.AdRemover]::Restore($p) | Out-Null
+Check 'own ads: restore brings the key back' ([IO.File]::ReadAllText("$app\Main.smali") -eq $act)
+
 if ($script:failures -gt 0) { Write-Host "$script:failures test(s) failed" -ForegroundColor Red; exit 1 }
 Write-Host 'All regression tests passed'

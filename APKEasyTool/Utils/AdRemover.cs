@@ -24,15 +24,16 @@ namespace APKEasyTool
             public string[] Exclude = new string[0];
             public int Files;                  // filled by Detect
             public bool Disabled;              // filled by Detect: ads of this SDK were already removed
+            public List<string> RemoteKeys;    // app's own ads: Firebase Remote Config keys (no SDK packages)
             public override string ToString()
             {
-                return Name + "  (" + Files + " classes)" + (Disabled ? "   \u2714 ads disabled" : "");
+                return Name + "  (" + Files + (RemoteKeys != null ? " places in the code)" : " classes)") + (Disabled ? "   \u2714 ads disabled" : "");
             }
         }
 
         public class Result
         {
-            public int Files, Methods, Layouts;
+            public int Files, Methods, Layouts, RemoteKeys;
             public int AlreadyDone; // SDK files patched by an earlier run
         }
 
@@ -113,8 +114,106 @@ namespace APKEasyTool
                     found.Add(sdk);
                 }
             }
+            AdSdk own = FindRemoteConfigAds(projectDir);
+            if (own != null)
+                found.Add(own);
             return found;
         }
+
+        #region App's own ads (Firebase Remote Config)
+        public const string OwnAdsName = "App's own ads (Firebase Remote Config)";
+        const string OffPrefix = "aet_off_";
+
+        // Remote Config keys that switch or describe ads: home_screen_ads, show_ads, ads_enabled,
+        // banner_url, promo_items, interstitial_interval ...
+        static readonly Regex AdKey = new Regex(@"(^|[_\-.])(ads?|adverts?|advertis\w*|banners?|promos?|promotions?|interstitials?|admob)([_\-.]|$)|^(show|enable|has)_?ads?", RegexOptions.IgnoreCase);
+        // const-string vX, "key"  ...  invoke-virtual {.., vX}, L...Config;->getXxx(Ljava/lang/String;)
+        // (FirebaseRemoteConfig itself or the app's own wrapper around it)
+        static readonly Regex RemoteGet = new Regex(
+            @"const-string(?:/jumbo)? ([vp]\d+), ""([^""]+)""((?:\r?\n[^\n]*){0,6}?)\r?\n\s*invoke-virtual(?:/range)? \{[^}]*\b\1\}, L[\w/$]*Config[\w$]*;->get\w*\(Ljava/lang/String;\)");
+
+        static IEnumerable<string> AppSmaliFiles(string projectDir)
+        {
+            foreach (string root in SmaliRoots(projectDir))
+                foreach (string f in Directory.EnumerateFiles(root, "*.smali", SearchOption.AllDirectories))
+                {
+                    string rel = f.Substring(root.Length + 1).Replace('\\', '/');
+                    if (rel.StartsWith("com/google/") || rel.StartsWith("androidx/") || rel.StartsWith("kotlin"))
+                        continue; // libraries never read the app's keys
+                    yield return f;
+                }
+        }
+
+        /// <summary>
+        /// Banners and promos the app loads itself, configured through Firebase Remote Config
+        /// (no ad SDK involved, so disabling SDKs doesn't touch them). Found by looking for
+        /// FirebaseRemoteConfig.getString/getBoolean/... calls with an ad-like key.
+        /// </summary>
+        static AdSdk FindRemoteConfigAds(string projectDir)
+        {
+            var keys = new SortedSet<string>();
+            int places = 0;
+            foreach (string f in AppSmaliFiles(projectDir))
+            {
+                string text = File.ReadAllText(f, Encoding.UTF8);
+                if (!text.Contains("Config;->get"))
+                    continue;
+                foreach (Match m in RemoteGet.Matches(text))
+                {
+                    string key = m.Groups[2].Value;
+                    if (key.StartsWith(OffPrefix))
+                        key = key.Substring(OffPrefix.Length);
+                    else if (!AdKey.IsMatch(key))
+                        continue;
+                    keys.Add(key);
+                    places++;
+                }
+            }
+            if (keys.Count == 0)
+                return null;
+            return new AdSdk
+            {
+                Name = OwnAdsName + ": " + String.Join(", ", keys),
+                Packages = new string[0],
+                RemoteKeys = keys.ToList(),
+                Files = places,
+                Disabled = DisabledSdks(projectDir).Any(n => n.StartsWith(OwnAdsName))
+            };
+        }
+
+        // Reads the key under another name ("aet_off_<key>"), which Remote Config doesn't have:
+        // getString returns "", getBoolean false, getLong 0 - the app's usual "no ads" case.
+        static void DisableRemoteKeys(string projectDir, AdSdk own, string backupRoot, Result result)
+        {
+            var keys = new HashSet<string>(own.RemoteKeys);
+            foreach (string f in AppSmaliFiles(projectDir))
+            {
+                string text = File.ReadAllText(f, Encoding.UTF8);
+                if (!text.Contains("Config;->get"))
+                    continue;
+                int n = 0;
+                string updated = RemoteGet.Replace(text, m =>
+                {
+                    string key = m.Groups[2].Value;
+                    if (!keys.Contains(key))
+                        return m.Value;
+                    n++;
+                    return m.Value.Replace("\"" + key + "\"", "\"" + OffPrefix + key + "\"");
+                });
+                if (n == 0)
+                    continue;
+                string root = SmaliRoots(projectDir).First(r => f.StartsWith(r + Path.DirectorySeparatorChar));
+                string backup = Path.Combine(backupRoot, Path.GetFileName(root), f.Substring(root.Length + 1));
+                if (!File.Exists(backup))
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(backup));
+                    File.Copy(f, backup);
+                }
+                File.WriteAllText(f, updated, new UTF8Encoding(false));
+                result.RemoteKeys += n;
+            }
+        }
+        #endregion
 
         public static bool HasBackup(string projectDir)
         {
@@ -135,6 +234,11 @@ namespace APKEasyTool
             {
                 if (status != null)
                     status("Patching " + sdk.Name + "...");
+                if (sdk.RemoteKeys != null)
+                {
+                    DisableRemoteKeys(projectDir, sdk, backupRoot, result);
+                    continue;
+                }
                 foreach (string file in SdkFiles(projectDir, sdk).ToList())
                 {
                     string rootDir = SmaliRoots(projectDir).First(r => file.StartsWith(r + Path.DirectorySeparatorChar));

@@ -65,7 +65,7 @@ namespace APKEasyTool
                 MaximumSize = new Size(S(820), 0),
                 ForeColor = Color.FromArgb(150, 80, 0),
                 Text = "Test the app afterwards: a few apps wait for an ad before they continue, or give rewards only after a video ad. " +
-                    "If something gets stuck, restore and uncheck that SDK. Ads the app serves from its own server are not affected. " +
+                    "If something gets stuck, restore and uncheck that SDK. Banners the app loads itself through Firebase Remote Config are listed as \"App's own ads\"; other ads from the app's own server are not affected. " +
                     "Ads pay the developers: use this for your own use, not to republish other people's apps."
             }, 0, 4);
             return page;
@@ -141,6 +141,8 @@ namespace APKEasyTool
                     lines.Add("• " + r.Methods + " ad methods disabled in " + r.Files + " code files (no ad is loaded or shown).");
                 if (r.AlreadyDone > 0)
                     lines.Add("• " + r.AlreadyDone + " code files were already disabled by an earlier run (left as they are).");
+                if (r.RemoteKeys > 0)
+                    lines.Add("• The app's own ads (Firebase Remote Config) switched off in " + r.RemoteKeys + " places: the app now reads them as empty.");
                 if (r.Layouts > 0)
                     lines.Add("• " + r.Layouts + " ad boxes in the layouts hidden, so no empty space is left where an ad was.");
                 if (lines.Count == 0)
