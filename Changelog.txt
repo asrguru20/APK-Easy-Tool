@@ -1,3 +1,11 @@
+v1.67 (2026-11-29)
+- Remove ads also hides the ad boxes in the layouts (banner AdView, native ad cards), so no empty space with an "Ad" badge is left
+- Remove ads shows clearly what is done: SDKs marked "ads disabled", green status, a result message with what changed; running it again changes nothing
+- Restore also brings back the hidden ad layouts
+- Regression tests for ad removal
+
+-------------------------------------------------
+
 v1.66 (2026-11-27)
 - App icons in WebP and adaptive icons (res/mipmap-anydpi-v26/*.xml) are shown; before, only PNG was found ("No icon" for apps like LingQ)
 - Split APK merge ends with a message showing where the APK is, with an option to open its folder
