@@ -167,7 +167,7 @@ namespace APKEasyTool
                         if (iconPaths.Count == 0 && icon != "")
                             iconPaths.Add(icon);
                         Image apkIconImage = null;
-                        try { apkIconImage = ApkIcon.FromApk(path, iconPaths); }
+                        try { apkIconImage = ApkIcon.FromApk(path, iconPaths, Variables.RealPath(@"Resources\aapt2.exe")); }
                         catch (Exception ex) { Debug.WriteLine(ex.ToString()); }
                         CMD.ProcessStartWithOutput(Variables.RealPath("Resources\\7z.exe"), "e \"" + path + "\" \"META-INF\" -o\"" + Variables.TempPathCache + PackageName + "\\META-INF\" -aoa");
                         string[] files = Directory.GetFiles(Variables.TempPathCache + PackageName + "\\META-INF", "*.SF");

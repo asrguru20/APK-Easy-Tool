@@ -56,6 +56,26 @@ namespace APKEasyTool
         /// </summary>
         public static Image FromApk(string apkPath, IEnumerable<string> iconPaths)
         {
+            return FromApk(apkPath, iconPaths, null);
+        }
+
+        /// <param name="aapt2">aapt2.exe; when given, an icon that exists only as vector XML
+        /// (no png/webp anywhere, e.g. Rosetta Stone) is drawn with VectorIcon.</param>
+        public static Image FromApk(string apkPath, IEnumerable<string> iconPaths, string aapt2)
+        {
+            List<string> icons = iconPaths.Where(i => !String.IsNullOrEmpty(i)).ToList();
+            Image bitmap = BitmapFromApk(apkPath, icons);
+            if (bitmap != null || aapt2 == null || !File.Exists(aapt2))
+                return bitmap;
+            string xml = icons.FirstOrDefault(i => i.EndsWith(".xml", StringComparison.OrdinalIgnoreCase));
+            if (xml == null)
+                return null;
+            try { return VectorIcon.Render(aapt2, apkPath, xml, 192); }
+            catch { return null; }
+        }
+
+        static Image BitmapFromApk(string apkPath, List<string> iconPaths)
+        {
             using (ZipArchive zip = ZipFile.OpenRead(apkPath))
             {
                 var entries = zip.Entries.Where(e => e.FullName.StartsWith("res/")).ToList();

@@ -1,0 +1,475 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Globalization;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+
+namespace APKEasyTool
+{
+    /// <summary>
+    /// Draws an app icon that exists only as XML: an adaptive icon whose layers are
+    /// VectorDrawables (paths), colors or gradients. The binary XML is read with
+    /// "aapt2 dump xmltree" and resource ids are resolved with "aapt2 dump resources".
+    /// Good enough for a preview; unsupported details (clip paths, trim) are ignored.
+    /// </summary>
+    public static class VectorIcon
+    {
+        static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+
+        class Node
+        {
+            public string Name;
+            public Dictionary<string, string> Attrs = new Dictionary<string, string>();
+            public List<Node> Children = new List<Node>();
+            public string Attr(string n) { string v; return Attrs.TryGetValue(n, out v) ? v : null; }
+            public float Num(string n, float def) { float f; string v = Attr(n); return v != null && float.TryParse(v, NumberStyles.Float, Inv, out f) ? f : def; }
+        }
+
+        class Resources
+        {
+            public Dictionary<string, string> Files = new Dictionary<string, string>();   // 0x7f08... -> res/drawable/x.xml
+            public Dictionary<string, string> Values = new Dictionary<string, string>();  // 0x7f06... -> #ffrrggbb
+        }
+
+        static string Run(string exe, string args)
+        {
+            var psi = new ProcessStartInfo(exe, args)
+            {
+                UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardOutput = true, RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8
+            };
+            using (var p = Process.Start(psi))
+            {
+                Task<string> o = p.StandardOutput.ReadToEndAsync();
+                Task<string> e = p.StandardError.ReadToEndAsync();
+                if (!p.WaitForExit(60000)) { try { p.Kill(); } catch { } }
+                Task.WaitAll(new Task[] { o, e }, 5000);
+                return o.IsCompleted ? o.Result : "";
+            }
+        }
+
+        static Resources ReadResources(string aapt2, string apk)
+        {
+            var r = new Resources();
+            string current = null;
+            foreach (string raw in Run(aapt2, "dump resources \"" + apk + "\"").Split('\n'))
+            {
+                string line = raw.TrimEnd('\r');
+                Match m = Regex.Match(line, @"^\s*resource (0x[0-9a-f]{8}) ");
+                if (m.Success) { current = m.Groups[1].Value; continue; }
+                if (current == null)
+                    continue;
+                m = Regex.Match(line, @"^\s+\(([^)]*)\) (.*)$");
+                if (!m.Success)
+                    continue;
+                string value = m.Groups[2].Value.Trim();
+                bool defaultConfig = m.Groups[1].Value == "";
+                Match f = Regex.Match(value, @"^\(file\) (\S+)");
+                if (f.Success)
+                {
+                    // prefer the default configuration, else the first one listed
+                    if (defaultConfig || !r.Files.ContainsKey(current))
+                        r.Files[current] = f.Groups[1].Value;
+                }
+                else if (Regex.IsMatch(value, "^#[0-9a-fA-F]{6,8}$") && (defaultConfig || !r.Values.ContainsKey(current)))
+                    r.Values[current] = value;
+            }
+            return r;
+        }
+
+        static Node ReadXml(string aapt2, string apk, string file)
+        {
+            var root = new Node { Name = "#root" };
+            var stack = new List<KeyValuePair<int, Node>> { new KeyValuePair<int, Node>(-1, root) };
+            foreach (string raw in Run(aapt2, "dump xmltree \"" + apk + "\" --file \"" + file + "\"").Split('\n'))
+            {
+                string line = raw.TrimEnd('\r');
+                int indent = line.Length - line.TrimStart().Length;
+                string t = line.Trim();
+                if (t.StartsWith("E: "))
+                {
+                    var node = new Node { Name = Regex.Match(t, @"^E: (\S+)").Groups[1].Value };
+                    while (stack.Count > 1 && stack[stack.Count - 1].Key >= indent)
+                        stack.RemoveAt(stack.Count - 1);
+                    stack[stack.Count - 1].Value.Children.Add(node);
+                    stack.Add(new KeyValuePair<int, Node>(indent, node));
+                }
+                else if (t.StartsWith("A: "))
+                {
+                    Match m = Regex.Match(t, @"^A: (?:[^:]*:)*?(?:http://schemas\.android\.com/[^:]+:)?([A-Za-z]+)(?:\(0x[0-9a-f]+\))?=(.*)$");
+                    if (!m.Success)
+                        continue;
+                    string v = m.Groups[2].Value;
+                    Match q = Regex.Match(v, "^\"(.*)\" \\(Raw:");
+                    if (q.Success) v = q.Groups[1].Value;
+                    else if (v.StartsWith("\"") && v.EndsWith("\"")) v = v.Substring(1, v.Length - 2);
+                    v = Regex.Replace(v, "(dp|dip|px)$", "");
+                    // attributes belong to the deepest open element
+                    stack[stack.Count - 1].Value.Attrs[m.Groups[1].Value] = v;
+                }
+            }
+            return root.Children.FirstOrDefault();
+        }
+
+        /// <summary>Renders the icon at size x size pixels, or returns null.</summary>
+        public static Image Render(string aapt2, string apk, string iconXml, int size)
+        {
+            Resources res = ReadResources(aapt2, apk);
+            Node icon = ReadXml(aapt2, apk, iconXml);
+            if (icon == null)
+                return null;
+
+            var bmp = new Bitmap(size, size, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.Clear(Color.Transparent);
+                if (icon.Name == "adaptive-icon")
+                {
+                    // Layers are 108x108dp; the launcher shows the middle 72x72dp in a mask.
+                    using (var mask = RoundRect(new RectangleF(0, 0, size, size), size * 0.22f))
+                    {
+                        g.SetClip(mask);
+                        float scale = size / 72f;
+                        var state = g.Save();
+                        g.TranslateTransform(-18 * scale, -18 * scale);
+                        foreach (string layer in new[] { "background", "foreground" })
+                        {
+                            Node l = icon.Children.FirstOrDefault(c => c.Name == layer);
+                            if (l != null)
+                                DrawDrawable(g, aapt2, apk, res, l.Attr("drawable"), new RectangleF(0, 0, 108 * scale, 108 * scale), 0);
+                        }
+                        g.Restore(state);
+                    }
+                }
+                else
+                {
+                    DrawNode(g, aapt2, apk, res, icon, new RectangleF(0, 0, size, size), 0);
+                }
+            }
+            return bmp;
+        }
+
+        static void DrawDrawable(Graphics g, string aapt2, string apk, Resources res, string reference, RectangleF box, int depth)
+        {
+            if (reference == null || depth > 4)
+                return;
+            Color c;
+            if (TryColor(res, reference, out c))
+            {
+                using (var b = new SolidBrush(c)) g.FillRectangle(b, box);
+                return;
+            }
+            string file;
+            if (!res.Files.TryGetValue(reference.TrimStart('@'), out file))
+                return;
+            if (file.EndsWith(".xml"))
+                DrawNode(g, aapt2, apk, res, ReadXml(aapt2, apk, file), box, depth + 1);
+        }
+
+        static void DrawNode(Graphics g, string aapt2, string apk, Resources res, Node n, RectangleF box, int depth)
+        {
+            if (n == null)
+                return;
+            if (n.Name == "vector")
+            {
+                float vw = n.Num("viewportWidth", 24), vh = n.Num("viewportHeight", 24);
+                var state = g.Save();
+                g.TranslateTransform(box.X, box.Y);
+                g.ScaleTransform(box.Width / vw, box.Height / vh);
+                foreach (Node c in n.Children)
+                    DrawVectorChild(g, aapt2, apk, res, c);
+                g.Restore(state);
+            }
+            else if (n.Name == "inset" || n.Name == "layer-list" || n.Name == "item")
+            {
+                string d = n.Attr("drawable");
+                if (d != null)
+                    DrawDrawable(g, aapt2, apk, res, d, box, depth);
+                foreach (Node c in n.Children)
+                    DrawNode(g, aapt2, apk, res, c, box, depth);
+            }
+            else if (n.Name == "shape")
+            {
+                Node solid = n.Children.FirstOrDefault(c => c.Name == "solid");
+                Color c2;
+                if (solid != null && TryColor(res, solid.Attr("color"), out c2))
+                    using (var b = new SolidBrush(c2)) g.FillRectangle(b, box);
+            }
+            else if (n.Name == "color")
+            {
+                Color c3;
+                if (TryColor(res, n.Attr("color"), out c3))
+                    using (var b = new SolidBrush(c3)) g.FillRectangle(b, box);
+            }
+            else if (n.Name == "bitmap")
+            {
+                // bitmap drawables wrap a png/webp: handled by ApkIcon's file lookup; skip here
+            }
+        }
+
+        static void DrawVectorChild(Graphics g, string aapt2, string apk, Resources res, Node n)
+        {
+            if (n.Name == "group")
+            {
+                var state = g.Save();
+                float px = n.Num("pivotX", 0), py = n.Num("pivotY", 0);
+                g.TranslateTransform(n.Num("translateX", 0) + px, n.Num("translateY", 0) + py);
+                g.RotateTransform(n.Num("rotation", 0));
+                g.ScaleTransform(n.Num("scaleX", 1), n.Num("scaleY", 1));
+                g.TranslateTransform(-px, -py);
+                foreach (Node c in n.Children)
+                    DrawVectorChild(g, aapt2, apk, res, c);
+                g.Restore(state);
+            }
+            else if (n.Name == "path")
+            {
+                string data = n.Attr("pathData");
+                if (String.IsNullOrEmpty(data))
+                    return;
+                GraphicsPath path;
+                try { path = PathParser.Parse(data); }
+                catch { return; }
+                using (path)
+                {
+                    path.FillMode = n.Attr("fillType") == "1" || n.Attr("fillType") == "evenOdd" ? FillMode.Alternate : FillMode.Winding;
+                    float fillAlpha = n.Num("fillAlpha", 1);
+                    using (Brush fill = MakeBrush(aapt2, apk, res, n.Attr("fillColor"), fillAlpha))
+                        if (fill != null)
+                            g.FillPath(fill, path);
+                    float sw = n.Num("strokeWidth", 0);
+                    Color sc;
+                    if (sw > 0 && TryColor(res, n.Attr("strokeColor"), out sc))
+                        using (var pen = new Pen(Color.FromArgb((int)(sc.A * n.Num("strokeAlpha", 1)), sc), sw))
+                            g.DrawPath(pen, path);
+                }
+            }
+        }
+
+        static Brush MakeBrush(string aapt2, string apk, Resources res, string value, float alpha)
+        {
+            if (value == null)
+                return null;
+            Color c;
+            if (TryColor(res, value, out c))
+                return new SolidBrush(Color.FromArgb((int)(c.A * alpha), c));
+            string file;
+            if (value.StartsWith("@") && res.Files.TryGetValue(value.TrimStart('@'), out file))
+            {
+                Node gr = ReadXml(aapt2, apk, file);
+                if (gr != null && gr.Name == "gradient")
+                {
+                    var stops = gr.Children.Where(i => i.Name == "item").Select(i =>
+                    {
+                        Color ic; TryColor(res, i.Attr("color"), out ic);
+                        return new KeyValuePair<float, Color>(i.Num("offset", 0), ic);
+                    }).OrderBy(s => s.Key).ToList();
+                    if (stops.Count == 0)
+                    {
+                        Color sc2, ec;
+                        if (TryColor(res, gr.Attr("startColor"), out sc2) && TryColor(res, gr.Attr("endColor"), out ec))
+                            stops = new List<KeyValuePair<float, Color>> { new KeyValuePair<float, Color>(0, sc2), new KeyValuePair<float, Color>(1, ec) };
+                    }
+                    if (stops.Count == 0)
+                        return null;
+                    if (gr.Attr("type") == "0" || gr.Attr("type") == null || gr.Attr("type") == "linear")
+                    {
+                        var p1 = new PointF(gr.Num("startX", 0), gr.Num("startY", 0));
+                        var p2 = new PointF(gr.Num("endX", 1), gr.Num("endY", 1));
+                        if (p1 == p2) p2 = new PointF(p1.X + 1, p1.Y);
+                        var lg = new LinearGradientBrush(p1, p2, stops[0].Value, stops[stops.Count - 1].Value) { WrapMode = WrapMode.TileFlipXY };
+                        if (stops.Count > 2)
+                            lg.InterpolationColors = new ColorBlend
+                            {
+                                Colors = stops.Select(s => s.Value).ToArray(),
+                                Positions = Normalize(stops.Select(s => s.Key).ToArray())
+                            };
+                        return lg;
+                    }
+                    return new SolidBrush(stops[0].Value); // radial/sweep: first color
+                }
+            }
+            return null;
+        }
+
+        static float[] Normalize(float[] p)
+        {
+            p[0] = 0;
+            p[p.Length - 1] = 1;
+            return p;
+        }
+
+        static bool TryColor(Resources res, string value, out Color c)
+        {
+            c = Color.Empty;
+            if (value == null)
+                return false;
+            string v = value;
+            for (int i = 0; i < 4 && v.StartsWith("@"); i++)
+            {
+                string resolved;
+                if (!res.Values.TryGetValue(v.TrimStart('@'), out resolved))
+                    return false;
+                v = resolved;
+            }
+            Match m = Regex.Match(v, "^#([0-9a-fA-F]{8}|[0-9a-fA-F]{6})$");
+            if (!m.Success)
+                return false;
+            string h = m.Groups[1].Value;
+            if (h.Length == 6) h = "ff" + h;
+            c = Color.FromArgb(int.Parse(h.Substring(0, 2), NumberStyles.HexNumber), int.Parse(h.Substring(2, 2), NumberStyles.HexNumber),
+                int.Parse(h.Substring(4, 2), NumberStyles.HexNumber), int.Parse(h.Substring(6, 2), NumberStyles.HexNumber));
+            return true;
+        }
+
+        static GraphicsPath RoundRect(RectangleF r, float radius)
+        {
+            var p = new GraphicsPath();
+            float d = radius * 2;
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+    }
+
+    /// <summary>SVG/VectorDrawable path data (M L H V C S Q T A Z, absolute and relative) to a GraphicsPath.</summary>
+    public static class PathParser
+    {
+        public static GraphicsPath Parse(string d)
+        {
+            var path = new GraphicsPath();
+            var tokens = Regex.Matches(d, @"[A-Za-z]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?").Cast<Match>().Select(m => m.Value).ToList();
+            int i = 0;
+            char cmd = ' ';
+            PointF cur = new PointF(0, 0), start = cur, lastCtrl = cur;
+            char prevCmd = ' ';
+            Func<float> num = () => float.Parse(tokens[i++], NumberStyles.Float, CultureInfo.InvariantCulture);
+            while (i < tokens.Count)
+            {
+                if (char.IsLetter(tokens[i][0]))
+                    cmd = tokens[i++][0];
+                else if (cmd == ' ')
+                    throw new FormatException("path data");
+                bool rel = char.IsLower(cmd);
+                float ox = rel ? cur.X : 0, oy = rel ? cur.Y : 0;
+                switch (char.ToUpper(cmd))
+                {
+                    case 'M':
+                        cur = new PointF(num() + ox, num() + oy);
+                        path.StartFigure();
+                        start = cur;
+                        cmd = rel ? 'l' : 'L'; // following pairs are lines
+                        break;
+                    case 'L':
+                        { var p = new PointF(num() + ox, num() + oy); path.AddLine(cur, p); cur = p; }
+                        break;
+                    case 'H':
+                        { var p = new PointF(num() + ox, cur.Y); path.AddLine(cur, p); cur = p; }
+                        break;
+                    case 'V':
+                        { var p = new PointF(cur.X, num() + oy); path.AddLine(cur, p); cur = p; }
+                        break;
+                    case 'C':
+                        {
+                            var c1 = new PointF(num() + ox, num() + oy); var c2 = new PointF(num() + ox, num() + oy); var p = new PointF(num() + ox, num() + oy);
+                            path.AddBezier(cur, c1, c2, p); lastCtrl = c2; cur = p;
+                        }
+                        break;
+                    case 'S':
+                        {
+                            PointF c1 = "CcSs".IndexOf(prevCmd) >= 0 ? new PointF(2 * cur.X - lastCtrl.X, 2 * cur.Y - lastCtrl.Y) : cur;
+                            var c2 = new PointF(num() + ox, num() + oy); var p = new PointF(num() + ox, num() + oy);
+                            path.AddBezier(cur, c1, c2, p); lastCtrl = c2; cur = p;
+                        }
+                        break;
+                    case 'Q':
+                        {
+                            var q = new PointF(num() + ox, num() + oy); var p = new PointF(num() + ox, num() + oy);
+                            AddQuad(path, cur, q, p); lastCtrl = q; cur = p;
+                        }
+                        break;
+                    case 'T':
+                        {
+                            PointF q = "QqTt".IndexOf(prevCmd) >= 0 ? new PointF(2 * cur.X - lastCtrl.X, 2 * cur.Y - lastCtrl.Y) : cur;
+                            var p = new PointF(num() + ox, num() + oy);
+                            AddQuad(path, cur, q, p); lastCtrl = q; cur = p;
+                        }
+                        break;
+                    case 'A':
+                        {
+                            float rx = num(), ry = num(), rot = num(), large = num(), sweep = num();
+                            var p = new PointF(num() + ox, num() + oy);
+                            AddArc(path, cur, p, rx, ry, rot, large != 0, sweep != 0);
+                            cur = p;
+                        }
+                        break;
+                    case 'Z':
+                        path.CloseFigure();
+                        cur = start;
+                        break;
+                    default:
+                        throw new FormatException("path command " + cmd);
+                }
+                prevCmd = cmd;
+            }
+            return path;
+        }
+
+        static void AddQuad(GraphicsPath path, PointF p0, PointF q, PointF p)
+        {
+            var c1 = new PointF(p0.X + 2f / 3 * (q.X - p0.X), p0.Y + 2f / 3 * (q.Y - p0.Y));
+            var c2 = new PointF(p.X + 2f / 3 * (q.X - p.X), p.Y + 2f / 3 * (q.Y - p.Y));
+            path.AddBezier(p0, c1, c2, p);
+        }
+
+        // Endpoint arc (SVG) -> center form -> cubic Bezier segments.
+        static void AddArc(GraphicsPath path, PointF p0, PointF p1, float rx, float ry, float angleDeg, bool large, bool sweep)
+        {
+            if (rx == 0 || ry == 0) { path.AddLine(p0, p1); return; }
+            double phi = angleDeg * Math.PI / 180, cos = Math.Cos(phi), sin = Math.Sin(phi);
+            double dx = (p0.X - p1.X) / 2.0, dy = (p0.Y - p1.Y) / 2.0;
+            double x1 = cos * dx + sin * dy, y1 = -sin * dx + cos * dy;
+            double rxs = Math.Abs(rx), rys = Math.Abs(ry);
+            double lambda = x1 * x1 / (rxs * rxs) + y1 * y1 / (rys * rys);
+            if (lambda > 1) { rxs *= Math.Sqrt(lambda); rys *= Math.Sqrt(lambda); }
+            double num = rxs * rxs * rys * rys - rxs * rxs * y1 * y1 - rys * rys * x1 * x1;
+            double den = rxs * rxs * y1 * y1 + rys * rys * x1 * x1;
+            double coef = (large == sweep ? -1 : 1) * Math.Sqrt(Math.Max(0, num / den));
+            double cx1 = coef * rxs * y1 / rys, cy1 = -coef * rys * x1 / rxs;
+            double cx = cos * cx1 - sin * cy1 + (p0.X + p1.X) / 2.0, cy = sin * cx1 + cos * cy1 + (p0.Y + p1.Y) / 2.0;
+            Func<double, double, double, double, double> ang = (ux, uy, vx, vy) =>
+            {
+                double a = Math.Atan2(ux * vy - uy * vx, ux * vx + uy * vy);
+                return a;
+            };
+            double t1 = ang(1, 0, (x1 - cx1) / rxs, (y1 - cy1) / rys);
+            double dt = ang((x1 - cx1) / rxs, (y1 - cy1) / rys, (-x1 - cx1) / rxs, (-y1 - cy1) / rys);
+            if (!sweep && dt > 0) dt -= 2 * Math.PI;
+            else if (sweep && dt < 0) dt += 2 * Math.PI;
+            int segs = (int)Math.Ceiling(Math.Abs(dt) / (Math.PI / 2));
+            double step = dt / segs;
+            PointF prev = p0;
+            for (int s = 0; s < segs; s++)
+            {
+                double a1 = t1 + s * step, a2 = a1 + step;
+                double k = 4.0 / 3 * Math.Tan((a2 - a1) / 4);
+                Func<double, double, PointF> pt = (ex, ey) => new PointF((float)(cos * ex - sin * ey + cx), (float)(sin * ex + cos * ey + cy));
+                double e1x = rxs * Math.Cos(a1), e1y = rys * Math.Sin(a1), e2x = rxs * Math.Cos(a2), e2y = rys * Math.Sin(a2);
+                PointF c1 = pt(e1x - k * rxs * Math.Sin(a1), e1y + k * rys * Math.Cos(a1));
+                PointF c2 = pt(e2x + k * rxs * Math.Sin(a2), e2y - k * rys * Math.Cos(a2));
+                PointF end = s == segs - 1 ? p1 : pt(e2x, e2y);
+                path.AddBezier(prev, c1, c2, end);
+                prev = end;
+            }
+        }
+    }
+}
