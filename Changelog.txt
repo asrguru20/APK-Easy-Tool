@@ -1,3 +1,8 @@
+v1.69 (2026-11-29)
+- App icons that exist only as vector drawings (adaptive icons with VectorDrawable layers and gradients, e.g. Rosetta Stone) are drawn instead of showing "No icon"
+
+-------------------------------------------------
+
 v1.68 (2026-11-29)
 - Remove ads finds the app's own ads configured in Firebase Remote Config (keys like home_screen_ads, show_ads, banner_..., read directly or through an app wrapper) and switches them off; listed separately, restorable
 - Regression tests for it
