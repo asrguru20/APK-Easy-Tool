@@ -15,7 +15,7 @@ namespace APKEasyTool
 
         public static readonly string Name = "APK Easy Tool";
 
-        public static readonly string Version = "1.69";
+        public static readonly string Version = "1.70";
 
 
         [DllImport("Shcore.dll")]
