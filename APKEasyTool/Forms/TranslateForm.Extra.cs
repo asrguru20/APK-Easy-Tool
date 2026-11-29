@@ -304,8 +304,9 @@ namespace APKEasyTool
             pendingIconPath = null;
             SetImage(newIconBox, null);
             string icon = AppEditTools.FindCurrentIconImage(projectDir);
-            try { SetImage(currentIconBox, icon != null ? AppEditTools.LoadImage(icon) : null); }
-            catch { SetImage(currentIconBox, null); } // e.g. webp, which GDI+ can't read
+            // A bitmap icon is shown as is; a vector-only (adaptive XML) icon is drawn.
+            try { SetImage(currentIconBox, icon != null ? AppEditTools.LoadImage(icon) : AppEditTools.RenderCurrentIcon(projectDir)); }
+            catch { SetImage(currentIconBox, null); }
             string pkg = AppEditTools.GetPackage(projectDir);
             currentPkgLbl.Text = pkg;
             newPkgBox.Text = pkg;

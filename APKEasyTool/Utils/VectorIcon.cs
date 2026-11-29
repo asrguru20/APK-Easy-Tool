@@ -26,8 +26,16 @@ namespace APKEasyTool
             public string Name;
             public Dictionary<string, string> Attrs = new Dictionary<string, string>();
             public List<Node> Children = new List<Node>();
+            public Dictionary<string, Node> Inline = new Dictionary<string, Node>(); // <aapt:attr name="android:fillColor"><gradient/>
             public string Attr(string n) { string v; return Attrs.TryGetValue(n, out v) ? v : null; }
             public float Num(string n, float def) { float f; string v = Attr(n); return v != null && float.TryParse(v, NumberStyles.Float, Inv, out f) ? f : def; }
+        }
+
+        /// <summary>Where layers, vectors and colors come from.</summary>
+        class Source
+        {
+            public Func<string, Node> Load;     // "@0x7f08..." or "@drawable/x" -> parsed XML, or null
+            public Func<string, string> Value;  // color reference -> "#aarrggbb", or null
         }
 
         class Resources
@@ -121,7 +129,102 @@ namespace APKEasyTool
         public static Image Render(string aapt2, string apk, string iconXml, int size)
         {
             Resources res = ReadResources(aapt2, apk);
-            Node icon = ReadXml(aapt2, apk, iconXml);
+            var src = new Source
+            {
+                Load = r =>
+                {
+                    string file;
+                    return r != null && res.Files.TryGetValue(r.TrimStart('@'), out file) && file.EndsWith(".xml") ? ReadXml(aapt2, apk, file) : null;
+                },
+                Value = r =>
+                {
+                    string v;
+                    return r != null && res.Values.TryGetValue(r.TrimStart('@'), out v) ? v : null;
+                }
+            };
+            return Draw(src, ReadXml(aapt2, apk, iconXml), size);
+        }
+
+        /// <summary>
+        /// Same, from a decompiled (apktool) project: iconRef is the manifest value, e.g. "@mipmap/app_icon".
+        /// Returns null when the icon is not XML-only.
+        /// </summary>
+        public static Image RenderProject(string projectDir, string iconRef, int size)
+        {
+            string res = System.IO.Path.Combine(projectDir, "res");
+            var colors = new Dictionary<string, string>();
+            foreach (string dir in new[] { "values" })
+            {
+                string f = System.IO.Path.Combine(res, dir, "colors.xml");
+                if (System.IO.File.Exists(f))
+                    foreach (Match m in Regex.Matches(System.IO.File.ReadAllText(f), @"<color name=""([^""]+)"">([^<]+)</color>"))
+                        colors[m.Groups[1].Value] = m.Groups[2].Value.Trim();
+            }
+            var src = new Source
+            {
+                Load = r => LoadProjectXml(res, r),
+                Value = r =>
+                {
+                    if (r == null) return null;
+                    if (r == "@android:color/white") return "#ffffffff";
+                    if (r == "@android:color/black") return "#ff000000";
+                    if (r == "@android:color/transparent") return "#00000000";
+                    string v;
+                    return r.StartsWith("@color/") && colors.TryGetValue(r.Substring(7), out v) ? v : null;
+                }
+            };
+            Node icon = LoadProjectXml(res, iconRef);
+            return icon == null ? null : Draw(src, icon, size);
+        }
+
+        // "@drawable/x" / "@mipmap/x" -> res/<type>[-qualifiers]/x.xml (plain qualifier first)
+        static Node LoadProjectXml(string res, string reference)
+        {
+            if (reference == null)
+                return null;
+            Match m = Regex.Match(reference, @"^@(drawable|mipmap|color)/(.+)$");
+            if (!m.Success || !System.IO.Directory.Exists(res))
+                return null;
+            var dirs = System.IO.Directory.GetDirectories(res, m.Groups[1].Value + "*")
+                .OrderBy(d => System.IO.Path.GetFileName(d) == m.Groups[1].Value ? 0 : System.IO.Path.GetFileName(d).Contains("anydpi") ? 1 : 2);
+            foreach (string d in dirs)
+            {
+                string f = System.IO.Path.Combine(d, m.Groups[2].Value + ".xml");
+                if (System.IO.File.Exists(f))
+                {
+                    var doc = new System.Xml.XmlDocument();
+                    doc.Load(f);
+                    return FromXml(doc.DocumentElement);
+                }
+            }
+            return null;
+        }
+
+        static Node FromXml(System.Xml.XmlElement e)
+        {
+            var n = new Node { Name = e.LocalName };
+            foreach (System.Xml.XmlAttribute a in e.Attributes)
+                if (a.Prefix != "xmlns" && a.Name != "xmlns")
+                    n.Attrs[a.LocalName] = Regex.Replace(a.Value, "(dp|dip|px)$", "");
+            foreach (System.Xml.XmlNode c in e.ChildNodes)
+            {
+                var ce = c as System.Xml.XmlElement;
+                if (ce == null)
+                    continue;
+                if (ce.LocalName == "attr" && ce.Prefix == "aapt")
+                {
+                    var inner = ce.ChildNodes.OfType<System.Xml.XmlElement>().FirstOrDefault();
+                    if (inner != null)
+                        n.Inline[ce.GetAttribute("name").Split(':').Last()] = FromXml(inner);
+                    continue;
+                }
+                n.Children.Add(FromXml(ce));
+            }
+            return n;
+        }
+
+        static Image Draw(Source src, Node icon, int size)
+        {
             if (icon == null)
                 return null;
 
@@ -143,37 +246,35 @@ namespace APKEasyTool
                         {
                             Node l = icon.Children.FirstOrDefault(c => c.Name == layer);
                             if (l != null)
-                                DrawDrawable(g, aapt2, apk, res, l.Attr("drawable"), new RectangleF(0, 0, 108 * scale, 108 * scale), 0);
+                                DrawDrawable(g, src, l.Attr("drawable"), new RectangleF(0, 0, 108 * scale, 108 * scale), 0);
                         }
                         g.Restore(state);
                     }
                 }
                 else
                 {
-                    DrawNode(g, aapt2, apk, res, icon, new RectangleF(0, 0, size, size), 0);
+                    DrawNode(g, src, icon, new RectangleF(0, 0, size, size), 0);
                 }
             }
             return bmp;
         }
 
-        static void DrawDrawable(Graphics g, string aapt2, string apk, Resources res, string reference, RectangleF box, int depth)
+        static void DrawDrawable(Graphics g, Source src, string reference, RectangleF box, int depth)
         {
             if (reference == null || depth > 4)
                 return;
             Color c;
-            if (TryColor(res, reference, out c))
+            if (TryColor(src, reference, out c))
             {
                 using (var b = new SolidBrush(c)) g.FillRectangle(b, box);
                 return;
             }
-            string file;
-            if (!res.Files.TryGetValue(reference.TrimStart('@'), out file))
-                return;
-            if (file.EndsWith(".xml"))
-                DrawNode(g, aapt2, apk, res, ReadXml(aapt2, apk, file), box, depth + 1);
+            Node n = src.Load(reference);
+            if (n != null)
+                DrawNode(g, src, n, box, depth + 1);
         }
 
-        static void DrawNode(Graphics g, string aapt2, string apk, Resources res, Node n, RectangleF box, int depth)
+        static void DrawNode(Graphics g, Source src, Node n, RectangleF box, int depth)
         {
             if (n == null)
                 return;
@@ -184,28 +285,28 @@ namespace APKEasyTool
                 g.TranslateTransform(box.X, box.Y);
                 g.ScaleTransform(box.Width / vw, box.Height / vh);
                 foreach (Node c in n.Children)
-                    DrawVectorChild(g, aapt2, apk, res, c);
+                    DrawVectorChild(g, src, c);
                 g.Restore(state);
             }
             else if (n.Name == "inset" || n.Name == "layer-list" || n.Name == "item")
             {
                 string d = n.Attr("drawable");
                 if (d != null)
-                    DrawDrawable(g, aapt2, apk, res, d, box, depth);
+                    DrawDrawable(g, src, d, box, depth);
                 foreach (Node c in n.Children)
-                    DrawNode(g, aapt2, apk, res, c, box, depth);
+                    DrawNode(g, src, c, box, depth);
             }
             else if (n.Name == "shape")
             {
                 Node solid = n.Children.FirstOrDefault(c => c.Name == "solid");
                 Color c2;
-                if (solid != null && TryColor(res, solid.Attr("color"), out c2))
+                if (solid != null && TryColor(src, solid.Attr("color"), out c2))
                     using (var b = new SolidBrush(c2)) g.FillRectangle(b, box);
             }
             else if (n.Name == "color")
             {
                 Color c3;
-                if (TryColor(res, n.Attr("color"), out c3))
+                if (TryColor(src, n.Attr("color"), out c3))
                     using (var b = new SolidBrush(c3)) g.FillRectangle(b, box);
             }
             else if (n.Name == "bitmap")
@@ -214,7 +315,7 @@ namespace APKEasyTool
             }
         }
 
-        static void DrawVectorChild(Graphics g, string aapt2, string apk, Resources res, Node n)
+        static void DrawVectorChild(Graphics g, Source src, Node n)
         {
             if (n.Name == "group")
             {
@@ -225,7 +326,7 @@ namespace APKEasyTool
                 g.ScaleTransform(n.Num("scaleX", 1), n.Num("scaleY", 1));
                 g.TranslateTransform(-px, -py);
                 foreach (Node c in n.Children)
-                    DrawVectorChild(g, aapt2, apk, res, c);
+                    DrawVectorChild(g, src, c);
                 g.Restore(state);
             }
             else if (n.Name == "path")
@@ -240,40 +341,38 @@ namespace APKEasyTool
                 {
                     path.FillMode = n.Attr("fillType") == "1" || n.Attr("fillType") == "evenOdd" ? FillMode.Alternate : FillMode.Winding;
                     float fillAlpha = n.Num("fillAlpha", 1);
-                    using (Brush fill = MakeBrush(aapt2, apk, res, n.Attr("fillColor"), fillAlpha))
+                    using (Brush fill = MakeBrush(src, n.Attr("fillColor"), fillAlpha, n.Inline.ContainsKey("fillColor") ? n.Inline["fillColor"] : null))
                         if (fill != null)
                             g.FillPath(fill, path);
                     float sw = n.Num("strokeWidth", 0);
                     Color sc;
-                    if (sw > 0 && TryColor(res, n.Attr("strokeColor"), out sc))
+                    if (sw > 0 && TryColor(src, n.Attr("strokeColor"), out sc))
                         using (var pen = new Pen(Color.FromArgb((int)(sc.A * n.Num("strokeAlpha", 1)), sc), sw))
                             g.DrawPath(pen, path);
                 }
             }
         }
 
-        static Brush MakeBrush(string aapt2, string apk, Resources res, string value, float alpha)
+        static Brush MakeBrush(Source src, string value, float alpha, Node inline)
         {
-            if (value == null)
+            if (value == null && inline == null)
                 return null;
             Color c;
-            if (TryColor(res, value, out c))
+            if (value != null && TryColor(src, value, out c))
                 return new SolidBrush(Color.FromArgb((int)(c.A * alpha), c));
-            string file;
-            if (value.StartsWith("@") && res.Files.TryGetValue(value.TrimStart('@'), out file))
             {
-                Node gr = ReadXml(aapt2, apk, file);
+                Node gr = inline ?? (value != null && value.StartsWith("@") ? src.Load(value) : null);
                 if (gr != null && gr.Name == "gradient")
                 {
                     var stops = gr.Children.Where(i => i.Name == "item").Select(i =>
                     {
-                        Color ic; TryColor(res, i.Attr("color"), out ic);
+                        Color ic; TryColor(src, i.Attr("color"), out ic);
                         return new KeyValuePair<float, Color>(i.Num("offset", 0), ic);
                     }).OrderBy(s => s.Key).ToList();
                     if (stops.Count == 0)
                     {
                         Color sc2, ec;
-                        if (TryColor(res, gr.Attr("startColor"), out sc2) && TryColor(res, gr.Attr("endColor"), out ec))
+                        if (TryColor(src, gr.Attr("startColor"), out sc2) && TryColor(src, gr.Attr("endColor"), out ec))
                             stops = new List<KeyValuePair<float, Color>> { new KeyValuePair<float, Color>(0, sc2), new KeyValuePair<float, Color>(1, ec) };
                     }
                     if (stops.Count == 0)
@@ -305,7 +404,7 @@ namespace APKEasyTool
             return p;
         }
 
-        static bool TryColor(Resources res, string value, out Color c)
+        static bool TryColor(Source src, string value, out Color c)
         {
             c = Color.Empty;
             if (value == null)
@@ -313,8 +412,8 @@ namespace APKEasyTool
             string v = value;
             for (int i = 0; i < 4 && v.StartsWith("@"); i++)
             {
-                string resolved;
-                if (!res.Values.TryGetValue(v.TrimStart('@'), out resolved))
+                string resolved = src.Value(v);
+                if (resolved == null)
                     return false;
                 v = resolved;
             }

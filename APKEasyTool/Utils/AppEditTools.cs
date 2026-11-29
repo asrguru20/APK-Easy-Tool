@@ -45,6 +45,22 @@ namespace APKEasyTool
 
         #region Icon
         /// <summary>Best-effort path of a PNG/JPG for the current launcher icon (for preview), or null.</summary>
+        /// <summary>Draws the launcher icon when it exists only as vector XML (no png/webp), else null.</summary>
+        public static Image RenderCurrentIcon(string projectDir)
+        {
+            try
+            {
+                string manifest = File.ReadAllText(ManifestPath(projectDir), Encoding.UTF8);
+                Match app = Regex.Match(manifest, @"<application\b[^>]*>", RegexOptions.Singleline);
+                Match icon = Regex.Match(app.Value, @"android:icon=""(@(?:mipmap|drawable)/[^""]+)""");
+                return icon.Success ? VectorIcon.RenderProject(projectDir, icon.Groups[1].Value, 192) : null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         public static string FindCurrentIconImage(string projectDir)
         {
             try
