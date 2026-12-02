@@ -50,6 +50,10 @@ namespace APKEasyTool
             statusLbl.Padding = new Padding(0, 8, 0, 0);
             bar.Controls.Add(autoBtn);
             bar.Controls.Add(settingsBtn);
+            guideBtn.AutoSize = true;
+            guideBtn.Click += (s, e) => EditGuide();
+            tip.SetToolTip(guideBtn, "Optional notes for this app that the AI follows when translating:\nbrand names, fixed translations of words, tone ...\nAlso included in \"Copy for AI\".");
+            bar.Controls.Add(guideBtn);
             bar.Controls.Add(progressBar);
             bar.Controls.Add(statusLbl);
             FormClosing += (s, e) => { if (cts != null) cts.Cancel(); };
@@ -163,7 +167,7 @@ namespace APKEasyTool
             string outcome;
             try
             {
-                await new AiTranslator(settings).TranslateAll(items, loadedLang, progress, cts.Token);
+                await new AiTranslator(settings) { Guide = LoadGuide() }.TranslateAll(items, loadedLang, progress, cts.Token);
                 outcome = "done";
             }
             catch (OperationCanceledException)
@@ -298,8 +302,89 @@ namespace APKEasyTool
                 old.Dispose();
         }
 
+        #region Translation guide (per app, optional)
+        readonly Button guideBtn = new Button();
+        const string GuideFile = "aet_translation_guide.txt";
+
+        internal string LoadGuide()
+        {
+            if (projectDir == null)
+                return "";
+            string f = Path.Combine(projectDir, GuideFile);
+            return File.Exists(f) ? File.ReadAllText(f, System.Text.Encoding.UTF8) : "";
+        }
+
+        void UpdateGuideButton()
+        {
+            guideBtn.Text = LoadGuide().Trim() == "" ? "Translation guide..." : "Translation guide ✔";
+        }
+
+        void EditGuide()
+        {
+            if (projectDir == null)
+                return;
+            using (var f = new Form
+            {
+                Text = "Translation guide - " + Path.GetFileName(projectDir.TrimEnd('\\', '/')),
+                Font = Font,
+                Size = new Size(S(640), S(440)),
+                StartPosition = FormStartPosition.CenterParent,
+                ShowIcon = false,
+                MinimizeBox = false
+            })
+            {
+                var hint = new Label
+                {
+                    Dock = DockStyle.Top,
+                    AutoSize = true,
+                    Padding = new Padding(6),
+                    MaximumSize = new Size(S(620), 0),
+                    ForeColor = SystemColors.GrayText,
+                    Text = "Optional. Written instructions for this app only; the AI follows them for every text. For example:\n" +
+                        "• Translate the brand name Duolingo as iDuolingo\n" +
+                        "• Translate \"streak\" as «زنجیره», \"XP\" stays XP\n" +
+                        "• Use a friendly, informal tone\n" +
+                        "Saved in the decompiled folder (" + GuideFile + "). Leave empty for none."
+                };
+                var box = new TextBox
+                {
+                    Dock = DockStyle.Fill,
+                    Multiline = true,
+                    AcceptsReturn = true,
+                    ScrollBars = ScrollBars.Vertical,
+                    Text = LoadGuide()
+                };
+                if (RtlLanguages.Contains((loadedLang ?? "").Split('-')[0]))
+                    box.RightToLeft = RightToLeft.Yes;
+                var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.RightToLeft };
+                var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
+                var ok = new Button { Text = "Save", AutoSize = true, DialogResult = DialogResult.OK };
+                buttons.Controls.Add(cancel);
+                buttons.Controls.Add(ok);
+                f.Controls.Add(box);
+                f.Controls.Add(hint);
+                f.Controls.Add(buttons);
+                f.CancelButton = cancel;
+                if (f.ShowDialog(this) != DialogResult.OK)
+                    return;
+                string path = Path.Combine(projectDir, GuideFile);
+                if (box.Text.Trim() == "")
+                {
+                    if (File.Exists(path))
+                        File.Delete(path);
+                }
+                else
+                {
+                    File.WriteAllText(path, box.Text, new System.Text.UTF8Encoding(false));
+                }
+                UpdateGuideButton();
+            }
+        }
+        #endregion
+
         void LoadIconPackage()
         {
+            UpdateGuideButton();
             SyncModeRadios();
             pendingIconPath = null;
             SetImage(newIconBox, null);
@@ -471,20 +556,28 @@ namespace APKEasyTool
         {
             testLbl.ForeColor = SystemColors.GrayText;
             testLbl.Text = "Testing...";
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             try
             {
-                using (var c = new CancellationTokenSource(TimeSpan.FromSeconds(60)))
+                using (var c = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
                 {
                     string r = await new AiTranslator(Collect()).Test(c.Token);
                     testLbl.ForeColor = r != null ? Color.Green : Color.DarkOrange;
-                    testLbl.Text = r != null ? "OK: Hello -> " + r : "Connected, but the answer wasn't usable JSON";
+                    testLbl.Text = r != null ? "OK in " + sw.Elapsed.TotalSeconds.ToString("0.0") + " s: Hello -> " + r
+                        : "Connected, but the answer wasn't usable JSON (try another model)";
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                testLbl.ForeColor = Color.Red;
+                testLbl.Text = "Failed: no answer within 30 s (server too slow, or blocked: try a VPN/proxy).";
             }
             catch (Exception ex)
             {
                 testLbl.ForeColor = Color.Red;
-                testLbl.Text = "Failed: " + (ex.Message.Length > 120 ? ex.Message.Substring(0, 120) + "..." : ex.Message);
+                testLbl.Text = "Failed: " + (ex.Message.Length > 160 ? ex.Message.Substring(0, 160) + "..." : ex.Message);
             }
+            testLbl.MaximumSize = new Size(Width - 40, 0);
         }
     }
 }

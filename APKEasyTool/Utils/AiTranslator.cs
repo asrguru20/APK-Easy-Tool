@@ -102,6 +102,9 @@ namespace APKEasyTool
         readonly object pauseLock = new object();
         DateTime pausedUntil = DateTime.MinValue;
 
+        /// <summary>Optional per-app translation guide (brand names, glossary, tone) added to the prompt.</summary>
+        public string Guide;
+
         public AiTranslator(AiSettings settings)
         {
             this.settings = settings;
@@ -221,7 +224,9 @@ namespace APKEasyTool
                 "Return ONLY a JSON object with exactly the same keys and the translated values. " +
                 "Keep placeholders like %s %d %1$s %2$d, escape sequences like \\n \\' \\\", HTML tags and URLs exactly as they are. " +
                 "Keep brand and product names untranslated. Keep it short and natural for an app interface. " +
-                "If a value is already in the target language, return it unchanged.";
+                "If a value is already in the target language, return it unchanged." +
+                (String.IsNullOrWhiteSpace(Guide) ? "" :
+                    "\n\nInstructions from the user for this app (follow them; they override the rules above where they differ):\n" + Guide.Trim());
             var body = new Dictionary<string, object>
             {
                 { "model", settings.Model },
@@ -258,6 +263,11 @@ namespace APKEasyTool
                 }
                 catch (HttpRequestException ex)
                 {
+                    // A wrong host name or an unreachable server won't get better by waiting:
+                    // say so right away instead of retrying for minutes.
+                    string why = Unreachable(ex);
+                    if (why != null)
+                        throw new AiFatalException(why);
                     netError = ex;
                 }
 
@@ -284,8 +294,8 @@ namespace APKEasyTool
                             throw new AiTooLargeException();
                         throw new AiFatalException("The service refused the request (400):\n" + Short(text));
                     }
-                    if (attempt >= MaxAttempts)
-                        throw new Exception("HTTP " + code + " after " + attempt + " attempts: " + Short(text));
+                    if (attempt >= MaxAttempts || testMode)
+                        throw new Exception("HTTP " + code + (testMode ? "" : " after " + attempt + " attempts") + ": " + Short(text));
                     TimeSpan wait = Backoff(attempt, resp);
                     if (code == 429)
                         PauseAll(wait);
@@ -387,10 +397,32 @@ namespace APKEasyTool
         /// <summary>Quick connection test with a single string.</summary>
         public async Task<string> Test(CancellationToken ct)
         {
+            // One attempt only: a test should answer in seconds and show the real reason.
+            testMode = true;
             var one = new List<KeyValuePair<string, string>> { new KeyValuePair<string, string>("hello", "Hello") };
             var r = await Request(one, "fa", ct);
             string v;
             return r.TryGetValue("hello", out v) ? v : null;
+        }
+
+        bool testMode;
+
+        // Human-readable reason when the server can't be reached at all, else null.
+        string Unreachable(HttpRequestException ex)
+        {
+            string host;
+            try { host = new Uri(settings.Endpoint).Host; } catch { host = settings.BaseUrl; }
+            var we = ex.InnerException as WebException;
+            if (we != null)
+            {
+                if (we.Status == WebExceptionStatus.NameResolutionFailure)
+                    return "The address \"" + host + "\" doesn't exist (DNS lookup failed). Check the Base URL in AI settings.";
+                if (we.Status == WebExceptionStatus.ConnectFailure)
+                    return "Could not connect to \"" + host + "\" (server down, blocked, or a VPN/proxy is needed).";
+                if (we.Status == WebExceptionStatus.TrustFailure || we.Status == WebExceptionStatus.SecureChannelFailure)
+                    return "Secure connection to \"" + host + "\" failed (HTTPS certificate/TLS problem).";
+            }
+            return testMode ? "Connection error: " + (ex.InnerException ?? ex).Message : null;
         }
     }
 

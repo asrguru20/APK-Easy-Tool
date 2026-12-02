@@ -531,6 +531,13 @@ namespace APKEasyTool
             sb.AppendLine("Translate the text after the colon on each line into the language with code \"" + loadedLang + "\" for an Android app.");
             sb.AppendLine("Rules: keep the part before the colon exactly as it is; keep placeholders like %s %d %1$s, \\n, and HTML tags unchanged;");
             sb.AppendLine("reply with only the translated lines in the same format, one per line, no explanations.");
+            string guide = LoadGuide().Trim();
+            if (guide != "")
+            {
+                sb.AppendLine();
+                sb.AppendLine("Instructions for this app (follow them):");
+                sb.AppendLine(guide);
+            }
             sb.AppendLine();
             foreach (var r in rows)
                 sb.Append((string)r["Name"]).Append(": ").AppendLine(OneLine((string)r["Original"]));
