@@ -1,3 +1,9 @@
+v1.73 (2026-12-02)
+- Edit app: texts with a number (res/values/plurals.xml, e.g. "3 min / day") are now in the translation list too, for manual and AI translation
+- Exe properties show the real version (apkeasytool.exe 1.7.3.0) instead of IconRes.exe 1.6.0.0
+
+-------------------------------------------------
+
 v1.72 (2026-12-02)
 - Translate: saving no longer breaks resource references (@string/..., ?attr/...); before, e.g. the app name could show as "@string/launcher_activity_name"
 - Auto-translate skips references and texts without letters (symbols, numbers)
