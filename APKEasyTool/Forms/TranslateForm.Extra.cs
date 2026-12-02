@@ -115,7 +115,10 @@ namespace APKEasyTool
             AiSettings settings = AiSettings.Load(settingsFile);
 
             grid.EndEdit();
-            var rows = table.Rows.Cast<DataRow>().Where(r => !(r["Translation"] is string) || ((string)r["Translation"]).Trim() == "").ToList();
+            // References (@string/x) and texts without any letter (symbols, numbers) have nothing to translate.
+            var rows = table.Rows.Cast<DataRow>().Where(r => (!(r["Translation"] is string) || ((string)r["Translation"]).Trim() == "")
+                && r["Original"] is string && !ResourceRef.IsMatch(((string)r["Original"]).Trim())
+                && ((string)r["Original"]).Any(Char.IsLetter)).ToList();
             if (rows.Count == 0)
             {
                 MessageBox.Show(this, "Everything is already translated.", Program.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);

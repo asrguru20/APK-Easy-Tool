@@ -756,6 +756,8 @@ namespace APKEasyTool
         // Strings whose original shows HTML tags as text (&lt;b&gt;): keep tags in translations as text too.
         readonly HashSet<string> literalTagNames = new HashSet<string>();
 
+        static readonly Regex ResourceRef = new Regex(@"^[@?](\*?[\w.]+:)?[a-z]+/[\w.$]+$");
+
         // User text -> valid Android string resource content.
         void SetValue(XmlElement el, string text)
         {
@@ -764,7 +766,9 @@ namespace APKEasyTool
                 s = s.Replace("<", "&lt;");
             s = Regex.Replace(s, @"(?<!\\)'", "\\'");
             s = Regex.Replace(s, @"(?<!\\)""", "\\\"");
-            if (s.StartsWith("@") || s.StartsWith("?"))
+            // A real resource reference (@string/x, ?attr/y, @android:string/z) must stay a reference;
+            // only other text that happens to start with @ or ? is escaped to show literally.
+            if ((s.StartsWith("@") || s.StartsWith("?")) && !ResourceRef.IsMatch(s))
                 s = "\\" + s;
             s = Regex.Replace(s, @"&(?!(amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)", "&amp;");
             try
