@@ -93,13 +93,37 @@ namespace APKEasyTool
 
         static Node ReadXml(string aapt2, string apk, string file)
         {
-            var root = new Node { Name = "#root" };
-            var stack = new List<KeyValuePair<int, Node>> { new KeyValuePair<int, Node>(-1, root) };
-            foreach (string raw in Run(aapt2, "dump xmltree \"" + apk + "\" --file \"" + file + "\"").Split('\n'))
+            List<Node> one = ReadXmlMany(aapt2, apk, new List<string> { file });
+            return one.Count == 1 ? one[0] : null;
+        }
+
+        /// <summary>
+        /// Parses several binary XML files with a single aapt2 run (each aapt2 start reads the whole
+        /// APK, ~1 s for a big one, so one call per file made Duolingo's icon take 26 s). Every file's
+        /// dump starts at column 0. Returns one root per file in order, or an empty list when the
+        /// count doesn't match (a file failed), so the caller falls back to one call per file.
+        /// </summary>
+        static List<Node> ReadXmlMany(string aapt2, string apk, List<string> files)
+        {
+            var roots = new List<Node>();
+            List<KeyValuePair<int, Node>> stack = null;
+            string args = "dump xmltree \"" + apk + "\"" + String.Concat(files.Select(f => " --file \"" + f + "\""));
+            foreach (string raw in Run(aapt2, args).Split('\n'))
             {
                 string line = raw.TrimEnd('\r');
+                if (line.Trim() == "")
+                    continue;
                 int indent = line.Length - line.TrimStart().Length;
                 string t = line.Trim();
+                if (indent == 0)
+                {
+                    // first line of the next file
+                    var root = new Node { Name = "#root" };
+                    roots.Add(root);
+                    stack = new List<KeyValuePair<int, Node>> { new KeyValuePair<int, Node>(-1, root) };
+                }
+                if (stack == null)
+                    continue;
                 if (t.StartsWith("E: "))
                 {
                     var node = new Node { Name = Regex.Match(t, @"^E: (\S+)").Groups[1].Value };
@@ -122,19 +146,53 @@ namespace APKEasyTool
                     stack[stack.Count - 1].Value.Attrs[m.Groups[1].Value] = v;
                 }
             }
-            return root.Children.FirstOrDefault();
+            if (roots.Count != files.Count)
+                return new List<Node>();
+            return roots.Select(r => r.Children.FirstOrDefault()).ToList();
+        }
+
+        // All "@0x..." references in a parsed file (layers, fills, gradients).
+        static IEnumerable<string> References(Node n)
+        {
+            if (n == null)
+                yield break;
+            foreach (string v in n.Attrs.Values)
+                if (v.StartsWith("@0x"))
+                    yield return v.Substring(1);
+            foreach (Node c in n.Children)
+                foreach (string r in References(c))
+                    yield return r;
         }
 
         /// <summary>Renders the icon at size x size pixels, or returns null.</summary>
         public static Image Render(string aapt2, string apk, string iconXml, int size)
         {
             Resources res = ReadResources(aapt2, apk);
+            // Load the icon and everything it references level by level: one aapt2 call per level.
+            var cache = new Dictionary<string, Node>();
+            var level = new List<string> { iconXml };
+            for (int depth = 0; depth < 6 && level.Count > 0; depth++)
+            {
+                List<Node> nodes = ReadXmlMany(aapt2, apk, level);
+                if (nodes.Count != level.Count)
+                    nodes = level.Select(f => ReadXml(aapt2, apk, f)).ToList(); // a file failed: one by one
+                for (int i = 0; i < level.Count; i++)
+                    cache[level[i]] = nodes[i];
+                level = nodes.SelectMany(References).Distinct()
+                    .Select(id => { string f; return res.Files.TryGetValue(id, out f) ? f : null; })
+                    .Where(f => f != null && f.EndsWith(".xml") && !cache.ContainsKey(f)).Distinct().ToList();
+            }
             var src = new Source
             {
                 Load = r =>
                 {
                     string file;
-                    return r != null && res.Files.TryGetValue(r.TrimStart('@'), out file) && file.EndsWith(".xml") ? ReadXml(aapt2, apk, file) : null;
+                    if (r == null || !res.Files.TryGetValue(r.TrimStart('@'), out file) || !file.EndsWith(".xml"))
+                        return null;
+                    Node n;
+                    if (!cache.TryGetValue(file, out n))
+                        cache[file] = n = ReadXml(aapt2, apk, file);
+                    return n;
                 },
                 Value = r =>
                 {
@@ -142,7 +200,9 @@ namespace APKEasyTool
                     return r != null && res.Values.TryGetValue(r.TrimStart('@'), out v) ? v : null;
                 }
             };
-            return Draw(src, ReadXml(aapt2, apk, iconXml), size);
+            Node icon;
+            cache.TryGetValue(iconXml, out icon);
+            return Draw(src, icon, size);
         }
 
         /// <summary>
