@@ -307,6 +307,7 @@ namespace APKEasyTool
                     existing.TryGetValue(kv.Key, out tr);
                     table.Rows.Add(kv.Key, ToDisplay(kv.Value), tr == null ? "" : ToDisplay(tr), "");
                 }
+                int pluralRows = AddPluralRows(); // texts with a number (res/values/plurals.xml)
                 table.AcceptChanges();
                 grid.DataSource = table;
 
@@ -314,7 +315,7 @@ namespace APKEasyTool
                 grid.Columns["Translation"].DefaultCellStyle.Alignment = rtl ? DataGridViewContentAlignment.MiddleRight : DataGridViewContentAlignment.MiddleLeft;
                 appNameBox.RightToLeft = rtl ? RightToLeft.Yes : RightToLeft.No;
                 applyDefaultChk.Checked = File.Exists(BackupPath);
-                AutoPickSource(originals.Count);
+                AutoPickSource(originals.Count + pluralRows);
                 LoadExternalTable(rtl);
 
                 LoadAppName(originals, existing);
@@ -626,11 +627,22 @@ namespace APKEasyTool
                             r["Translation"] = appName;
                     }
 
+                // Plural rows ("plurals:name:quantity") go to plurals.xml, everything else to strings.xml.
+                var plurals = new Dictionary<string, string>();
+                foreach (string key in translations.Keys.Where(k => k.StartsWith(PluralPrefix)).ToList())
+                {
+                    plurals[key] = translations[key];
+                    translations.Remove(key);
+                }
+
                 WriteTarget(translations);
+                WriteTargetPlurals(plurals);
 
                 bool writeDefault = applyDefaultChk.Checked;
                 if (writeDefault || (renameApp && appLabelStringNames.Count > 0) || File.Exists(BackupPath))
                     WriteDefault(translations, writeDefault, renameApp ? appName : null);
+                if (writeDefault || File.Exists(PluralsBackupPath))
+                    WriteDefaultPlurals(plurals, writeDefault);
 
                 if (renameApp && appLabelIsLiteral)
                     RenameLiteralLabels(appName);
@@ -761,8 +773,14 @@ namespace APKEasyTool
         // User text -> valid Android string resource content.
         void SetValue(XmlElement el, string text)
         {
+            SetValue(el, text, el.GetAttribute("name"));
+        }
+
+        // rowName: the grid row the text came from (plural items have no name attribute of their own).
+        void SetValue(XmlElement el, string text, string rowName)
+        {
             string s = text.Replace("\r\n", "\\n").Replace("\n", "\\n");
-            if (literalTagNames.Contains(el.GetAttribute("name")))
+            if (literalTagNames.Contains(rowName))
                 s = s.Replace("<", "&lt;");
             s = Regex.Replace(s, @"(?<!\\)'", "\\'");
             s = Regex.Replace(s, @"(?<!\\)""", "\\\"");

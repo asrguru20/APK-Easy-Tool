@@ -354,6 +354,9 @@
     <Compile Include="Forms\TranslateForm.Ads.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="Forms\TranslateForm.Plurals.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Utils\AdRemover.cs" />
     <Compile Include="Forms\TranslateForm.Extra.cs">
       <SubType>Form</SubType>
