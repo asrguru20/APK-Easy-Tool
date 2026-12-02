@@ -41,6 +41,10 @@ jobs:
       - name: Restore NuGet packages
         run: nuget restore APKEasyTool.sln
 
+      # Resource.res (icons) also holds the exe's version info; take it from AssemblyInfo, not the old IconRes 1.6.0.0.
+      - name: Set exe version info
+        run: python tools/set_res_version.py APKEasyTool/Resource.res APKEasyTool/Properties/AssemblyInfo.cs
+
       - name: Build (Release)
         run: msbuild APKEasyTool.sln /m /p:Configuration=Release /p:Platform="Any CPU" /v:minimal
 
