@@ -1,3 +1,9 @@
+v1.72 (2026-12-02)
+- Translate: saving no longer breaks resource references (@string/..., ?attr/...); before, e.g. the app name could show as "@string/launcher_activity_name"
+- Auto-translate skips references and texts without letters (symbols, numbers)
+
+-------------------------------------------------
+
 v1.71 (2026-12-02)
 - Vector app icons load much faster on big APKs (Duolingo: 26 s -> 4 s)
 - AI: a wrong or unreachable server is reported at once with the reason (DNS/connect/TLS/HTTP); the connection test makes one attempt, max 30 s
