@@ -15,7 +15,8 @@ namespace APKEasyTool
         static readonly string[] FontExt = { ".ttf", ".otf", ".ttc" };
         static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(false);
         // System families we keep: replacing a monospace/serif font with a text font would look wrong.
-        static readonly Regex KeepFamily = new Regex(@"mono|serif-|^serif$|casual|cursive|smallcaps|condensed", RegexOptions.IgnoreCase);
+        // (sans-serif-light/-medium/... are text fonts and do get replaced, each with the same weight.)
+        static readonly Regex KeepFamily = new Regex(@"mono|^serif|casual|cursive|smallcaps|condensed", RegexOptions.IgnoreCase);
         static readonly Regex StyleFontItem = new Regex(@"(<item name=""(?:android:)?fontFamily"">)([^<]*)(</item>)");
         static readonly Regex LayoutFontAttr = new Regex(@"((?:android|app):fontFamily="")([^""]*)("")");
 
@@ -426,32 +427,235 @@ namespace APKEasyTool
             }
         }
 
+        // Weight words in font file names, longest first so "extrabold" wins over "bold".
+        static readonly KeyValuePair<string, int>[] WeightWords =
+        {
+            new KeyValuePair<string, int>("extrablack", 950), new KeyValuePair<string, int>("ultrablack", 950),
+            new KeyValuePair<string, int>("extralight", 200), new KeyValuePair<string, int>("ultralight", 200),
+            new KeyValuePair<string, int>("extrabold", 800), new KeyValuePair<string, int>("ultrabold", 800),
+            new KeyValuePair<string, int>("semibold", 600), new KeyValuePair<string, int>("demibold", 600),
+            new KeyValuePair<string, int>("hairline", 100), new KeyValuePair<string, int>("regular", 400),
+            new KeyValuePair<string, int>("medium", 500), new KeyValuePair<string, int>("normal", 400),
+            new KeyValuePair<string, int>("light", 300), new KeyValuePair<string, int>("black", 900),
+            new KeyValuePair<string, int>("heavy", 900), new KeyValuePair<string, int>("thin", 100),
+            new KeyValuePair<string, int>("bold", 700), new KeyValuePair<string, int>("book", 400),
+        };
+
+        /// <summary>
+        /// Weight (100..950) and italic flag of a font: from its OS/2 table, or from words in the file name
+        /// ("Bold", "Medium"...) when the table says nothing useful. Returns 400 when unknown.
+        /// </summary>
+        public static int FontWeight(string fontFile, out bool italic)
+        {
+            string name = Path.GetFileNameWithoutExtension(fontFile).ToLowerInvariant().Replace("-", "").Replace("_", "").Replace(" ", "");
+            italic = name.Contains("italic") || name.Contains("oblique");
+            int fromName = 0;
+            foreach (var w in WeightWords)
+                if (name.Contains(w.Key))
+                {
+                    fromName = w.Value;
+                    break;
+                }
+            int fromTable = 0;
+            try
+            {
+                byte[] d = File.ReadAllBytes(fontFile);
+                int font = 0;
+                if (d.Length > 16 && d[0] == 't' && d[1] == 't' && d[2] == 'c' && d[3] == 'f')
+                    font = (int)U32(d, 12);
+                int numTables = U16(d, font + 4);
+                for (int i = 0; i < numTables; i++)
+                {
+                    int rec = font + 12 + i * 16;
+                    if (Encoding.ASCII.GetString(d, rec, 4) != "OS/2")
+                        continue;
+                    int t = (int)U32(d, rec + 8);
+                    fromTable = U16(d, t + 4);
+                    if ((U16(d, t + 62) & 1) != 0)
+                        italic = true;
+                }
+            }
+            catch { }
+            // Variable fonts and some old fonts report 400 for every file: trust a weight word in the name then.
+            if (fromTable >= 100 && fromTable <= 1000 && !(fromTable == 400 && fromName != 0 && fromName != 400))
+                return fromTable;
+            return fromName != 0 ? fromName : 400;
+        }
+
+        /// <summary>A set of weights of one font family (a folder of TTF/OTF files), used to replace fonts weight for weight.</summary>
+        public class FontSet
+        {
+            public class Face
+            {
+                public int Weight;
+                public bool Italic;
+                public string Path;
+            }
+
+            public string Name, Folder;
+            public bool BuiltIn;
+            public List<Face> Faces = new List<Face>();
+
+            /// <summary>All TTF/OTF fonts in the folder and its subfolders (woff/woff2 are ignored: Android can't use them).</summary>
+            public static FontSet Load(string folder, bool builtIn)
+            {
+                var set = new FontSet { Folder = folder, BuiltIn = builtIn };
+                if (!Directory.Exists(folder))
+                    return set;
+                foreach (string f in Directory.EnumerateFiles(folder, "*.*", SearchOption.AllDirectories))
+                {
+                    string ext = Path.GetExtension(f).ToLowerInvariant();
+                    if ((ext != ".ttf" && ext != ".otf") || !IsFontFile(f))
+                        continue;
+                    bool italic;
+                    int w = FontWeight(f, out italic);
+                    if (set.Faces.Any(x => x.Weight == w && x.Italic == italic))
+                        continue; // first file of a weight wins
+                    set.Faces.Add(new Face { Weight = w, Italic = italic, Path = f });
+                }
+                set.Faces = set.Faces.OrderBy(x => x.Weight).ThenBy(x => x.Italic).ToList();
+                var regular = set.Pick(400, false);
+                set.Name = regular == null ? System.IO.Path.GetFileName(folder) : (FamilyName(regular) ?? System.IO.Path.GetFileName(folder));
+                return set;
+            }
+
+            /// <summary>The file closest to the wanted weight (same italic style when the set has it); null for an empty set.</summary>
+            public string Pick(int weight, bool italic)
+            {
+                var pool = Faces.Where(x => x.Italic == italic).ToList();
+                if (pool.Count == 0)
+                    pool = Faces;
+                if (pool.Count == 0)
+                    return null;
+                // Ties go lighter for normal text and heavier for bold text, like CSS font matching.
+                return pool.OrderBy(x => Math.Abs(x.Weight - weight))
+                    .ThenBy(x => weight <= 400 ? x.Weight : -x.Weight).First().Path;
+            }
+
+            public override string ToString()
+            {
+                return Name + " (" + Faces.Count(x => !x.Italic) + " weights)";
+            }
+        }
+
+        /// <summary>Scripts that mean a font is made for one other language (Thai, Hindi...): "Replace all" leaves those alone.</summary>
+        public static bool IsOtherScriptFont(FontFile f)
+        {
+            if (String.IsNullOrEmpty(f.Scripts))
+                return false;
+            var scripts = f.Scripts.Split(new[] { ", " }, StringSplitOptions.None);
+            bool arabicScript = scripts.Any(s => s.StartsWith("Persian") || s == "Arabic" || s == "Urdu");
+            bool other = scripts.Any(s => s != "Latin" && s != "Cyrillic" && s != "Greek" && s != "symbols only"
+                && !s.StartsWith("Persian") && s != "Arabic" && s != "Urdu");
+            return other && !arabicScript;
+        }
+
+        /// <summary>Replaces each font file with the set's font of the same weight. Returns "file -> font" lines.</summary>
+        public static List<string> ReplaceFonts(string projectDir, IEnumerable<FontFile> targets, FontSet set)
+        {
+            var done = new List<string>();
+            foreach (var t in targets)
+            {
+                bool italic;
+                int w = FontWeight(t.FullPath, out italic);
+                string pick = set.Pick(w, italic);
+                if (pick == null)
+                    throw new InvalidOperationException("The font folder has no TTF/OTF files.");
+                ReplaceFont(projectDir, t.RelPath, pick);
+                done.Add(Path.GetFileName(t.RelPath) + " (" + w + (italic ? " italic" : "") + ") → " + Path.GetFileName(pick));
+            }
+            return done;
+        }
+
         public class DefaultFontResult
         {
             public int StyleItems, LayoutAttrs, Themes;
+            /// <summary>Weights added, e.g. "400 Vazirmatn-Regular.ttf".</summary>
+            public List<string> Weights = new List<string>();
+        }
+
+        // System font family -> weight, for giving each text style the set's font of the same weight.
+        static int SystemFamilyWeight(string family)
+        {
+            switch (family)
+            {
+                case "sans-serif-thin": return 100;
+                case "sans-serif-light": return 300;
+                case "sans-serif-medium": return 500;
+                case "sans-serif-black": return 900;
+                default: return 400;
+            }
+        }
+
+        static string DefaultFontResName(int weight)
+        {
+            switch (weight)
+            {
+                case 100: return DefaultFontName + "_thin";
+                case 300: return DefaultFontName + "_light";
+                case 500: return DefaultFontName + "_medium";
+                case 900: return DefaultFontName + "_black";
+                default: return DefaultFontName;
+            }
+        }
+
+        /// <summary>One font file for every weight (the old single-file "Set app font").</summary>
+        public static DefaultFontResult SetDefaultFont(string projectDir, string newFont)
+        {
+            if (!IsFontFile(newFont))
+                throw new InvalidDataException("\"" + Path.GetFileName(newFont) + "\" is not a TTF/OTF font.");
+            var set = new FontSet { Name = FamilyName(newFont) };
+            set.Faces.Add(new FontSet.Face { Weight = 400, Path = newFont });
+            return SetDefaultFont(projectDir, set);
         }
 
         /// <summary>
         /// Adds the font as res/font/aet_font.* and points the app/activity themes plus every
         /// text style and layout that used a system sans-serif font at it.
         /// </summary>
-        public static DefaultFontResult SetDefaultFont(string projectDir, string newFont)
+        /// <summary>
+        /// Adds the set's fonts as res/font/aet_font*.ttf and points the app/activity themes plus every text style and
+        /// layout that used a system sans-serif font at the one of the same weight (sans-serif-medium -> medium...).
+        /// </summary>
+        public static DefaultFontResult SetDefaultFont(string projectDir, FontSet set)
         {
             var result = new DefaultFontResult();
             string fontDir = Path.Combine(projectDir, "res", "font");
             Directory.CreateDirectory(fontDir);
-            if (!IsFontFile(newFont))
-                throw new InvalidDataException("\"" + Path.GetFileName(newFont) + "\" is not a TTF/OTF font.");
-            // Copy next to the target first; the previous font is removed only after the copy worked,
+            if (set.Pick(400, false) == null)
+                throw new InvalidOperationException("The font folder has no TTF/OTF files.");
+
+            // Which file each system weight gets; weights that would get the regular file just use it.
+            var files = new Dictionary<int, string>();
+            foreach (int w in new[] { 400, 100, 300, 500, 900 })
+            {
+                string pick = set.Pick(w, false);
+                if (w == 400 || !String.Equals(pick, files[400], StringComparison.OrdinalIgnoreCase))
+                    files[w] = pick;
+            }
+            // Copy next to the targets first; the previous fonts are removed only after every copy worked,
             // so a failed copy leaves the app font (and the XML that points at it) intact.
-            string ext = Path.GetExtension(newFont).ToLowerInvariant() == ".otf" ? ".otf" : ".ttf";
-            string temp = Path.Combine(fontDir, DefaultFontName + ".copying");
-            File.Copy(newFont, temp, true);
-            foreach (string old in Directory.GetFiles(fontDir, DefaultFontName + ".*"))
-                if (!old.Equals(temp, StringComparison.OrdinalIgnoreCase))
+            var copied = new Dictionary<string, string>();
+            foreach (var kv in files)
+            {
+                string temp = Path.Combine(fontDir, DefaultFontResName(kv.Key) + ".copying");
+                File.Copy(kv.Value, temp, true);
+                copied[temp] = DefaultFontResName(kv.Key) + (Path.GetExtension(kv.Value).ToLowerInvariant() == ".otf" ? ".otf" : ".ttf");
+            }
+            foreach (string old in Directory.GetFiles(fontDir, DefaultFontName + "*"))
+                if (!copied.ContainsKey(old))
                     File.Delete(old);
-            File.Move(temp, Path.Combine(fontDir, DefaultFontName + ext));
+            foreach (var kv in copied)
+                File.Move(kv.Key, Path.Combine(fontDir, kv.Value));
+            foreach (var kv in files.OrderBy(k => k.Key))
+                result.Weights.Add(kv.Key + " " + Path.GetFileName(kv.Value));
+
             string fontRef = "@font/" + DefaultFontName;
+            Func<string, string> refFor = family =>
+            {
+                int w = SystemFamilyWeight(family);
+                return "@font/" + DefaultFontResName(files.ContainsKey(w) ? w : 400);
+            };
 
             var strings = ReadDefaultStrings(projectDir);
             bool hasAppCompatAttr = File.Exists(Path.Combine(projectDir, "res", "values", "attrs.xml")) &&
@@ -469,7 +673,7 @@ namespace APKEasyTool
                     if (v == fontRef || KeepFamily.IsMatch(v) || v.StartsWith("@font/"))
                         return m.Value;
                     items++;
-                    return m.Groups[1].Value + fontRef + m.Groups[3].Value;
+                    return m.Groups[1].Value + refFor(v) + m.Groups[3].Value;
                 });
                 // Themes of the app and its activities get the font too, so plain TextViews use it.
                 updated = Regex.Replace(updated, @"<style name=""([^""]+)""([^>]*?)(/>|>(.*?)</style>)", m =>
@@ -506,7 +710,7 @@ namespace APKEasyTool
                     if (v == fontRef || KeepFamily.IsMatch(v) || v.StartsWith("@font/") || v.StartsWith("?"))
                         return m.Value;
                     n++;
-                    return m.Groups[1].Value + fontRef + m.Groups[3].Value;
+                    return m.Groups[1].Value + refFor(v) + m.Groups[3].Value;
                 });
                 if (n > 0)
                 {
@@ -540,8 +744,8 @@ namespace APKEasyTool
             string fontDir = Path.Combine(projectDir, "res", "font");
             if (Directory.Exists(fontDir))
             {
-                foreach (string f in Directory.GetFiles(fontDir, DefaultFontName + ".*"))
-                    File.Delete(f);
+                foreach (string f in Directory.GetFiles(fontDir, DefaultFontName + "*"))
+                    File.Delete(f); // aet_font.ttf and the weights aet_font_medium.ttf ...
                 if (!Directory.EnumerateFileSystemEntries(fontDir).Any())
                     Directory.Delete(fontDir);
             }

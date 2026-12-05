@@ -18,29 +18,55 @@ namespace APKEasyTool
 
         Control BuildFontsPage()
         {
-            var page = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 8 };
-            for (int i = 0; i < 8; i++)
-                page.RowStyles.Add(i == 3 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.AutoSize));
+            var page = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 9 };
+            for (int i = 0; i < 9; i++)
+                page.RowStyles.Add(i == 4 ? new RowStyle(SizeType.Percent, 100) : new RowStyle(SizeType.AutoSize));
 
-            page.Controls.Add(Header("Default text font"), 0, 0);
+            // The font family used by the one-click buttons: built-in Vazirmatn or a folder the user picks (e.g. IRANYekanX).
+            var setRow = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true };
+            setRow.Controls.Add(new Label { Text = "Replacement font:", AutoSize = true, Padding = new Padding(0, 7, 0, 0), Font = new Font(Font, FontStyle.Bold) });
+            fontSetLbl.AutoSize = true;
+            fontSetLbl.Padding = new Padding(0, 7, 6, 0);
+            setRow.Controls.Add(fontSetLbl);
+            var chooseSetBtn = new Button { Text = "Choose font folder...", AutoSize = true };
+            chooseSetBtn.Click += ChooseFontFolder_Click;
+            setRow.Controls.Add(chooseSetBtn);
+            builtInSetBtn.Text = "Use built-in Vazirmatn";
+            builtInSetBtn.AutoSize = true;
+            builtInSetBtn.Click += (s, e) => { SaveFontFolder(""); LoadReplacementSet(); };
+            setRow.Controls.Add(builtInSetBtn);
+            setRow.Controls.Add(new Label
+            {
+                AutoSize = true,
+                MaximumSize = new Size(S(860), 0),
+                ForeColor = SystemColors.GrayText,
+                Text = "A folder with the weights of one font (Thin ... Black, TTF/OTF; subfolders are fine). " +
+                    "The buttons below then use the same weight automatically: Bold → Bold, Medium → Medium. Only use fonts you have a license for."
+            });
+            page.Controls.Add(setRow, 0, 0);
+
+            page.Controls.Add(Header("Default text font"), 0, 1);
             fontUsageLbl.AutoSize = true;
             fontUsageLbl.MaximumSize = new Size(S(860), 0);
-            page.Controls.Add(fontUsageLbl, 0, 1);
+            page.Controls.Add(fontUsageLbl, 0, 2);
 
             var defaultRow = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true };
-            var setDefaultBtn = new Button { Text = "Set app font...", AutoSize = true, Font = new Font(Font, FontStyle.Bold) };
+            var setDefaultBtn = new Button { Text = "Set app font", AutoSize = true, Font = new Font(Font, FontStyle.Bold) };
             setDefaultBtn.Click += SetDefaultFont_Click;
             defaultRow.Controls.Add(setDefaultBtn);
+            var setDefaultFileBtn = new Button { Text = "From a file...", AutoSize = true };
+            setDefaultFileBtn.Click += SetDefaultFontFromFile_Click;
+            defaultRow.Controls.Add(setDefaultFileBtn);
             defaultRow.Controls.Add(new Label
             {
                 AutoSize = true,
-                MaximumSize = new Size(S(700), 0),
+                MaximumSize = new Size(S(640), 0),
                 Padding = new Padding(0, 6, 0, 0),
                 ForeColor = SystemColors.GrayText,
-                Text = "Adds the font to the app and makes the app theme and all text styles that use the system font (sans-serif / Roboto) use it. " +
-                    "For a Persian translation pick a font with Persian letters, e.g. Vazirmatn. Bold text is drawn bold automatically."
+                Text = "Makes the app theme and every text style that uses the system font (sans-serif / Roboto) use the replacement font, " +
+                    "each weight with the matching file (sans-serif-medium → Medium, -light → Light)."
             });
-            page.Controls.Add(defaultRow, 0, 2);
+            page.Controls.Add(defaultRow, 0, 3);
 
             var filesBox = new GroupBox
             {
@@ -51,13 +77,15 @@ namespace APKEasyTool
             fontList.IntegralHeight = false;
             fontList.HorizontalScrollbar = true;
             filesBox.Controls.Add(fontList);
-            page.Controls.Add(filesBox, 0, 3);
+            page.Controls.Add(filesBox, 0, 4);
 
             var fileButtons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true };
-            var replaceOneBtn = new Button { Text = "Replace selected font...", AutoSize = true };
-            replaceOneBtn.Click += (s, e) => ReplaceFonts(false);
-            var replaceAllBtn = new Button { Text = "Replace all font files...", AutoSize = true };
-            replaceAllBtn.Click += (s, e) => ReplaceFonts(true);
+            var replaceOneBtn = new Button { Text = "Replace selected (same weight)", AutoSize = true, Font = new Font(Font, FontStyle.Bold) };
+            replaceOneBtn.Click += (s, e) => ReplaceFonts(false, false);
+            var replaceAllBtn = new Button { Text = "Replace all (same weight)", AutoSize = true, Font = new Font(Font, FontStyle.Bold) };
+            replaceAllBtn.Click += (s, e) => ReplaceFonts(true, false);
+            var replaceFileBtn = new Button { Text = "Replace selected with a file...", AutoSize = true };
+            replaceFileBtn.Click += (s, e) => ReplaceFonts(false, true);
             fontRestoreBtn.Text = "Restore original fonts";
             fontRestoreBtn.AutoSize = true;
             fontRestoreBtn.Click += RestoreFonts_Click;
@@ -65,9 +93,10 @@ namespace APKEasyTool
             fontStatus.Padding = new Padding(0, 8, 0, 0);
             fileButtons.Controls.Add(replaceOneBtn);
             fileButtons.Controls.Add(replaceAllBtn);
+            fileButtons.Controls.Add(replaceFileBtn);
             fileButtons.Controls.Add(fontRestoreBtn);
             fileButtons.Controls.Add(fontStatus);
-            page.Controls.Add(fileButtons, 0, 4);
+            page.Controls.Add(fileButtons, 0, 5);
 
             page.Controls.Add(new Label
             {
@@ -75,9 +104,82 @@ namespace APKEasyTool
                 MaximumSize = new Size(S(860), 0),
                 ForeColor = Color.FromArgb(150, 80, 0),
                 Text = "Changes are applied right away; press Compile in the main window afterwards. " +
+                    "\"Replace all\" skips fonts made only for another script (Thai, Hindi, Georgian...), so those languages keep working. " +
                     "Apps that choose fonts only in code (Jetpack Compose, games) may not change. Monospace and serif fonts are left alone."
-            }, 0, 5);
+            }, 0, 6);
+            LoadReplacementSet();
             return page;
+        }
+
+        readonly Label fontSetLbl = new Label();
+        readonly Button builtInSetBtn = new Button();
+        FontTools.FontSet replacementSet;
+
+        static string BuiltInFontFolder
+        {
+            get { return Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "Resources", "Fonts", "Vazirmatn"); }
+        }
+
+        // The chosen folder is remembered next to the AI settings (empty = built-in Vazirmatn).
+        string FontFolderFile
+        {
+            get { return Path.Combine(Path.GetDirectoryName(settingsFile), "font_folder.txt"); }
+        }
+
+        void SaveFontFolder(string folder)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(FontFolderFile));
+                File.WriteAllText(FontFolderFile, folder ?? "");
+            }
+            catch { }
+        }
+
+        void LoadReplacementSet()
+        {
+            string folder = "";
+            try
+            {
+                if (File.Exists(FontFolderFile))
+                    folder = File.ReadAllText(FontFolderFile).Trim();
+            }
+            catch { }
+            bool builtIn = folder == "" || !Directory.Exists(folder);
+            replacementSet = FontTools.FontSet.Load(builtIn ? BuiltInFontFolder : folder, builtIn);
+            if (replacementSet.Faces.Count == 0)
+                fontSetLbl.Text = builtIn ? "built-in Vazirmatn is missing (Resources\\Fonts\\Vazirmatn)" : "no TTF/OTF fonts in " + folder;
+            else
+                fontSetLbl.Text = replacementSet + (builtIn ? "  - built in" : "  - " + folder) + "   [" +
+                    String.Join(" ", replacementSet.Faces.Where(x => !x.Italic).Select(x => x.Weight)) + "]";
+            builtInSetBtn.Enabled = !builtIn;
+        }
+
+        void ChooseFontFolder_Click(object sender, EventArgs e)
+        {
+            using (var fbd = new FolderBrowserDialog { Description = "Folder with the font's TTF/OTF files (all weights)" })
+            {
+                if (replacementSet != null && !replacementSet.BuiltIn)
+                    fbd.SelectedPath = replacementSet.Folder;
+                if (fbd.ShowDialog(this) != DialogResult.OK)
+                    return;
+                var set = FontTools.FontSet.Load(fbd.SelectedPath, false);
+                if (set.Faces.Count == 0)
+                {
+                    MessageBox.Show(this, "No TTF or OTF fonts in this folder (WOFF/WOFF2 can't be used in Android apps).", Program.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                SaveFontFolder(fbd.SelectedPath);
+                LoadReplacementSet();
+            }
+        }
+
+        bool HaveReplacementSet()
+        {
+            if (replacementSet != null && replacementSet.Faces.Count > 0)
+                return true;
+            MessageBox.Show(this, "Choose a font folder first (\"Choose font folder...\").", Program.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return false;
         }
 
         void ScanFonts()
@@ -151,18 +253,30 @@ namespace APKEasyTool
 
         void SetDefaultFont_Click(object sender, EventArgs e)
         {
+            if (projectDir == null || !HaveReplacementSet())
+                return;
+            ApplyDefaultFont(() => FontTools.SetDefaultFont(projectDir, replacementSet), replacementSet.Name);
+        }
+
+        void SetDefaultFontFromFile_Click(object sender, EventArgs e)
+        {
             if (projectDir == null)
                 return;
             string font = PickFont("Choose the font for the app's text");
             if (font == null)
                 return;
+            ApplyDefaultFont(() => FontTools.SetDefaultFont(projectDir, font), FontTools.FamilyName(font) ?? Path.GetFileName(font));
+        }
+
+        void ApplyDefaultFont(Func<FontTools.DefaultFontResult> apply, string name)
+        {
             try
             {
-                var r = FontTools.SetDefaultFont(projectDir, font);
+                var r = apply();
                 ScanFonts();
                 fontStatus.Text = "App font set: " + r.Themes + " themes, " + r.StyleItems + " text styles, " + r.LayoutAttrs + " layout attributes.";
-                MessageBox.Show(this, "\"" + (FontTools.FamilyName(font) ?? Path.GetFileName(font)) + "\" is now the app font.\n\n" + fontStatus.Text +
-                    "\n\nPress Compile in the main window.", Program.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, "\"" + name + "\" is now the app font.\n\n" + fontStatus.Text +
+                    "\nWeights: " + String.Join(", ", r.Weights) + "\n\nPress Compile in the main window.", Program.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception ex)
             {
@@ -170,7 +284,8 @@ namespace APKEasyTool
             }
         }
 
-        void ReplaceFonts(bool all)
+        // fromFile = old behaviour: one font file the user picks; otherwise the replacement font, weight for weight.
+        void ReplaceFonts(bool all, bool fromFile)
         {
             if (projectDir == null)
                 return;
@@ -181,15 +296,34 @@ namespace APKEasyTool
                 MessageBox.Show(this, all ? "This app has no font files." : "Select a font in the list first.", Program.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
-            string font = PickFont(all ? "Font that replaces every font file" : "Font that replaces " + targets[0].RelPath);
-            if (font == null)
-                return;
             try
             {
-                foreach (var t in targets)
-                    FontTools.ReplaceFont(projectDir, t.RelPath, font);
+                if (fromFile)
+                {
+                    string font = PickFont("Font that replaces " + targets[0].RelPath);
+                    if (font == null)
+                        return;
+                    FontTools.ReplaceFont(projectDir, targets[0].RelPath, font);
+                    ScanFonts();
+                    fontStatus.Text = "1 font file replaced. Press Compile in the main window.";
+                    return;
+                }
+                if (!HaveReplacementSet())
+                    return;
+                var skipped = all ? targets.Where(FontTools.IsOtherScriptFont).ToList() : new System.Collections.Generic.List<FontTools.FontFile>();
+                targets = targets.Except(skipped).ToList();
+                if (!all && FontTools.IsOtherScriptFont(targets[0]) &&
+                    MessageBox.Show(this, Path.GetFileName(targets[0].RelPath) + " is made for " + targets[0].Scripts + ".\nText in that language will " +
+                        "no longer show if it is replaced with " + replacementSet.Name + ". Replace it anyway?", Program.Name,
+                        MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                    return;
+                var done = FontTools.ReplaceFonts(projectDir, targets, replacementSet);
                 ScanFonts();
-                fontStatus.Text = targets.Count + " font file(s) replaced. Press Compile in the main window.";
+                fontStatus.Text = done.Count + " font file(s) replaced" + (skipped.Count > 0 ? ", " + skipped.Count + " kept (other scripts)" : "") +
+                    ". Press Compile in the main window.";
+                MessageBox.Show(this, "Replaced with " + replacementSet.Name + ":\n" + String.Join("\n", done.Take(30)) + (done.Count > 30 ? "\n..." : "") +
+                    (skipped.Count > 0 ? "\n\nKept (made for another script):\n" + String.Join("\n", skipped.Select(s => Path.GetFileName(s.RelPath) + "  [" + s.Scripts + "]")) : "") +
+                    "\n\nPress Compile in the main window.", Program.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception ex)
             {
