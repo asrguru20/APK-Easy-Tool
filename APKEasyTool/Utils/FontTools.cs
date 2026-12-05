@@ -272,7 +272,7 @@ namespace APKEasyTool
                 string text;
                 try
                 {
-                    text = File.ReadAllText(file);
+                    text = File.ReadAllText(LongPath(file));
                 }
                 catch (Exception)
                 {
@@ -353,6 +353,18 @@ namespace APKEasyTool
                 f.UsedBy = list.Count == 0 ? "nothing found (maybe unused, or loaded by a computed name)"
                     : String.Join(", ", list.Take(4)) + (list.Count > 4 ? " +" + (list.Count - 4) + " more" : "");
             }
+        }
+
+        /// <summary>
+        /// Paths of 260+ characters (obfuscated smali in a deep project folder) can't be opened by .NET Framework
+        /// unless long paths are switched on; the \\?\ prefix works everywhere.
+        /// </summary>
+        public static string LongPath(string path)
+        {
+            if (path.Length < 248 || path.StartsWith(@"\\?\"))
+                return path;
+            // Callers pass absolute paths (from Directory.GetFiles); GetFullPath itself would fail on a long path.
+            return path.StartsWith(@"\\") ? @"\\?\UNC\" + path.Substring(2) : @"\\?\" + path.Replace('/', '\\');
         }
 
         // Adds "Class.method" for every place in a smali file that contains the needle.
