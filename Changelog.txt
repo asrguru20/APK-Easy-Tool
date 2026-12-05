@@ -1,3 +1,8 @@
+v1.75 (2026-12-06)
+- Fonts tab: the "used by" search no longer fails as a whole ("One or more errors occurred") when a code file can't be read; such files are skipped and counted, and any other error shows its real cause
+
+-------------------------------------------------
+
 v1.74 (2026-12-06)
 - Fonts tab: each font shows the languages it has letters for ("Persian ✔" = has پ گ ی) and where the app uses it (styles/layouts = app UI text, or the code method, e.g. Utils.getPersianFont)
 - Fonts tab: one-click replace with the same weight (Bold -> Bold, Medium -> Medium) from a replacement font: built-in Vazirmatn (free, OFL) or a font folder you choose
