@@ -1,3 +1,8 @@
+v1.76 (2026-12-06)
+- Long paths: apps with obfuscated code in a deep folder go past the 260-character Windows limit; the tool now turns on long path support and the font search reads such files (fixes "code files could not be read")
+
+-------------------------------------------------
+
 v1.75 (2026-12-06)
 - Fonts tab: the "used by" search no longer fails as a whole ("One or more errors occurred") when a code file can't be read; such files are skipped and counted, and any other error shows its real cause
 
