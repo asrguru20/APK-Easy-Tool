@@ -1,3 +1,11 @@
+v1.74 (2026-12-06)
+- Fonts tab: each font shows the languages it has letters for ("Persian ✔" = has پ گ ی) and where the app uses it (styles/layouts = app UI text, or the code method, e.g. Utils.getPersianFont)
+- Fonts tab: one-click replace with the same weight (Bold -> Bold, Medium -> Medium) from a replacement font: built-in Vazirmatn (free, OFL) or a font folder you choose
+- Replace all skips fonts made only for another script (Thai, Hindi, Georgian...)
+- Set app font uses the matching weights too; sans-serif-medium/-light text styles are now changed as well
+
+-------------------------------------------------
+
 v1.73 (2026-12-02)
 - Edit app: texts with a number (res/values/plurals.xml, e.g. "3 min / day") are now in the translation list too, for manual and AI translation
 - Exe properties show the real version (apkeasytool.exe 1.7.3.0) instead of IconRes.exe 1.6.0.0
