@@ -223,7 +223,14 @@ namespace APKEasyTool
             System.Threading.Tasks.Task.Run(() =>
             {
                 try { FontTools.FindUsage(dir, fonts, () => id != fontScanId); }
-                catch (Exception ex) { foreach (var f in fonts) if (f.UsedBy == null) f.UsedBy = "search failed: " + ex.Message; }
+                catch (Exception ex)
+                {
+                    // Parallel work wraps the real error in an AggregateException ("One or more errors occurred").
+                    Exception inner = ex is AggregateException ? ((AggregateException)ex).Flatten().InnerExceptions[0] : ex;
+                    foreach (var f in fonts)
+                        if (f.UsedBy == null)
+                            f.UsedBy = "search failed: " + inner.GetType().Name + ": " + inner.Message;
+                }
             }).ContinueWith(t =>
             {
                 if (id != fontScanId || IsDisposed)

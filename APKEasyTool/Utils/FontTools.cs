@@ -258,8 +258,10 @@ namespace APKEasyTool
             // Big apps have tens of thousands of smali files: read them in parallel and skip a file quickly
             // unless it mentions a font file name or the font resource type at all.
             var idPrefixes = idNeedles.Keys.Select(k => k.Substring(0, Math.Min(6, k.Length))).Distinct().ToList();
+            // Listed up front (not lazily inside Parallel.ForEach), so a folder error shows as itself, not as AggregateException.
             var files = Directory.GetDirectories(projectDir, "smali*")
-                .SelectMany(dir => Directory.EnumerateFiles(dir, "*.smali", SearchOption.AllDirectories));
+                .SelectMany(dir => Directory.GetFiles(dir, "*.smali", SearchOption.AllDirectories)).ToList();
+            int unreadable = 0;
             System.Threading.Tasks.Parallel.ForEach(files, (file, state) =>
             {
                 if (cancelled())
@@ -267,27 +269,45 @@ namespace APKEasyTool
                     state.Stop();
                     return;
                 }
-                string text = File.ReadAllText(file);
+                string text;
+                try
+                {
+                    text = File.ReadAllText(file);
+                }
+                catch (Exception)
+                {
+                    // A locked or unreadable file (antivirus, a build running) must not fail the whole search.
+                    System.Threading.Interlocked.Increment(ref unreadable);
+                    return;
+                }
                 bool fontNames = needles.Count > 0 && (text.IndexOf(".ttf\"", StringComparison.OrdinalIgnoreCase) >= 0
                     || text.IndexOf(".otf\"", StringComparison.OrdinalIgnoreCase) >= 0 || text.IndexOf(".ttc\"", StringComparison.OrdinalIgnoreCase) >= 0);
                 bool fontIds = idPrefixes.Any(p => text.IndexOf(p, StringComparison.Ordinal) >= 0);
                 if (!fontNames && !fontIds)
                     return;
                 var local = new List<KeyValuePair<FontFile, string>>();
-                if (fontNames)
-                    foreach (var n in needles)
-                    {
-                        var found = new List<string>();
-                        AddCodeHits(text, n.Key, found);
-                        local.AddRange(found.Select(h => new KeyValuePair<FontFile, string>(n.Value, h)));
-                    }
-                if (fontIds)
-                    foreach (var n in idNeedles)
-                    {
-                        var found = new List<string>();
-                        AddCodeHits(text, n.Key, found);
-                        local.AddRange(found.Select(h => new KeyValuePair<FontFile, string>(n.Value, h)));
-                    }
+                try
+                {
+                    if (fontNames)
+                        foreach (var n in needles)
+                        {
+                            var found = new List<string>();
+                            AddCodeHits(text, n.Key, found);
+                            local.AddRange(found.Select(h => new KeyValuePair<FontFile, string>(n.Value, h)));
+                        }
+                    if (fontIds)
+                        foreach (var n in idNeedles)
+                        {
+                            var found = new List<string>();
+                            AddCodeHits(text, n.Key, found);
+                            local.AddRange(found.Select(h => new KeyValuePair<FontFile, string>(n.Value, h)));
+                        }
+                }
+                catch (Exception)
+                {
+                    System.Threading.Interlocked.Increment(ref unreadable);
+                    return;
+                }
                 if (local.Count > 0)
                     lock (hits)
                         foreach (var kv in local)
@@ -297,6 +317,9 @@ namespace APKEasyTool
                 return;
             foreach (var list in hits.Values)
                 list.Sort(StringComparer.Ordinal);
+            if (unreadable > 0)
+                foreach (var list in hits.Values)
+                    list.Add("(" + unreadable + " code files could not be read)");
 
             // res/font fonts in XML: font families, styles and layouts that say @font/name
             var resFonts = fonts.Where(x => !x.RelPath.StartsWith("assets/", StringComparison.OrdinalIgnoreCase)).ToList();
