@@ -42,9 +42,14 @@ namespace APKEasyTool
             });
             page.Controls.Add(defaultRow, 0, 2);
 
-            var filesBox = new GroupBox { Text = "Font files inside the app", Dock = DockStyle.Fill };
+            var filesBox = new GroupBox
+            {
+                Text = "Font files inside the app  (letters = languages the font can show, \"Persian ✔\" = has پ گ ی;  used by = the code method, style or layout that loads it)",
+                Dock = DockStyle.Fill
+            };
             fontList.Dock = DockStyle.Fill;
             fontList.IntegralHeight = false;
+            fontList.HorizontalScrollbar = true;
             filesBox.Controls.Add(fontList);
             page.Controls.Add(filesBox, 0, 3);
 
@@ -82,8 +87,10 @@ namespace APKEasyTool
                 return;
             try
             {
-                foreach (var f in FontTools.FindFonts(projectDir))
+                var fonts = FontTools.FindFonts(projectDir);
+                foreach (var f in fonts)
                     fontList.Items.Add(f);
+                FindFontUsageInBackground(fonts);
                 var usage = FontTools.FontUsage(projectDir);
                 string desc = usage.Count == 0
                     ? "No text style sets a font: the app uses the phone's system font (Roboto on most phones)."
@@ -98,6 +105,35 @@ namespace APKEasyTool
                 fontStatus.Text = "Scan failed: " + ex.Message;
             }
             fontRestoreBtn.Enabled = FontTools.HasBackup(projectDir);
+        }
+
+        int fontScanId;
+
+        // Searching all smali for the font names takes a few seconds on big apps: do it off the UI thread,
+        // then redraw the list. A newer scan (other project, after Replace) makes an older one stop.
+        void FindFontUsageInBackground(System.Collections.Generic.List<FontTools.FontFile> fonts)
+        {
+            if (fonts.Count == 0)
+                return;
+            int id = ++fontScanId;
+            string dir = projectDir;
+            fontStatus.Text = "Looking for where each font is used...";
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                try { FontTools.FindUsage(dir, fonts, () => id != fontScanId); }
+                catch (Exception ex) { foreach (var f in fonts) if (f.UsedBy == null) f.UsedBy = "search failed: " + ex.Message; }
+            }).ContinueWith(t =>
+            {
+                if (id != fontScanId || IsDisposed)
+                    return;
+                int sel = fontList.SelectedIndex;
+                fontList.BeginUpdate();
+                for (int i = 0; i < fontList.Items.Count; i++)
+                    fontList.Items[i] = fontList.Items[i]; // re-reads ToString()
+                fontList.EndUpdate();
+                fontList.SelectedIndex = sel;
+                fontStatus.Text = "";
+            }, System.Threading.Tasks.TaskScheduler.FromCurrentSynchronizationContext());
         }
 
         static string Describe(string family)

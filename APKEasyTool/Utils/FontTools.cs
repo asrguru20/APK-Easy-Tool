@@ -23,9 +23,18 @@ namespace APKEasyTool
         {
             public string FullPath, RelPath, Family;
             public long Size;
+            /// <summary>Writing systems the font has letters for, e.g. "Latin, Persian ✔".</summary>
+            public string Scripts;
+            /// <summary>Where the app uses the file (code methods, styles, layouts); null = not searched yet.</summary>
+            public string UsedBy;
             public override string ToString()
             {
-                return RelPath + "   [" + (Family ?? "?") + ", " + (Size / 1024) + " KB]";
+                string s = RelPath + "   [" + (Family ?? "?") + ", " + (Size / 1024) + " KB]";
+                if (!String.IsNullOrEmpty(Scripts))
+                    s += "   letters: " + Scripts;
+                if (UsedBy != null)
+                    s += "   |   used by: " + UsedBy;
+                return s;
             }
         }
 
@@ -49,6 +58,7 @@ namespace APKEasyTool
                         FullPath = f,
                         RelPath = f.Substring(projectDir.Length + 1).Replace('\\', '/'),
                         Family = FamilyName(f),
+                        Scripts = CoveredScripts(f),
                         Size = new FileInfo(f).Length
                     });
                 }
@@ -92,6 +102,272 @@ namespace APKEasyTool
             }
             catch { }
             return null;
+        }
+
+        // Writing systems shown for a font, each with letters that must all be in the font.
+        static readonly KeyValuePair<string, int[]>[] ScriptProbes =
+        {
+            new KeyValuePair<string, int[]>("Latin", new[] { 0x41, 0x61, 0x7A }),
+            new KeyValuePair<string, int[]>("Persian ✔", new[] { 0x627, 0x67E, 0x6AF, 0x6CC }),   // ا پ گ ی
+            new KeyValuePair<string, int[]>("Arabic", new[] { 0x627, 0x639, 0x64A }),
+            new KeyValuePair<string, int[]>("Urdu", new[] { 0x679, 0x6BA, 0x6D2 }),
+            new KeyValuePair<string, int[]>("Hebrew", new[] { 0x5D0, 0x5E9 }),
+            new KeyValuePair<string, int[]>("Cyrillic", new[] { 0x416, 0x44F }),
+            new KeyValuePair<string, int[]>("Greek", new[] { 0x3A9, 0x3B1 }),
+            new KeyValuePair<string, int[]>("Armenian", new[] { 0x531, 0x561 }),
+            new KeyValuePair<string, int[]>("Georgian", new[] { 0x10D0, 0x10D8 }),
+            new KeyValuePair<string, int[]>("Hindi (Devanagari)", new[] { 0x915, 0x93E }),
+            new KeyValuePair<string, int[]>("Bengali", new[] { 0x995, 0x9BE }),
+            new KeyValuePair<string, int[]>("Punjabi (Gurmukhi)", new[] { 0xA15, 0xA3E }),
+            new KeyValuePair<string, int[]>("Gujarati", new[] { 0xA95, 0xABE }),
+            new KeyValuePair<string, int[]>("Tamil", new[] { 0xB95, 0xBBE }),
+            new KeyValuePair<string, int[]>("Telugu", new[] { 0xC15, 0xC3E }),
+            new KeyValuePair<string, int[]>("Kannada", new[] { 0xC95, 0xCBE }),
+            new KeyValuePair<string, int[]>("Malayalam", new[] { 0xD15, 0xD3E }),
+            new KeyValuePair<string, int[]>("Sinhala", new[] { 0xD9A, 0xDCF }),
+            new KeyValuePair<string, int[]>("Thai", new[] { 0xE01, 0xE32 }),
+            new KeyValuePair<string, int[]>("Lao", new[] { 0xE81, 0xEB2 }),
+            new KeyValuePair<string, int[]>("Myanmar", new[] { 0x1000, 0x102C }),
+            new KeyValuePair<string, int[]>("Khmer", new[] { 0x1780, 0x17B6 }),
+            new KeyValuePair<string, int[]>("Ethiopic", new[] { 0x12A0, 0x1208 }),
+            new KeyValuePair<string, int[]>("Chinese", new[] { 0x4E2D, 0x6587 }),
+            new KeyValuePair<string, int[]>("Japanese kana", new[] { 0x3042, 0x30A2 }),
+            new KeyValuePair<string, int[]>("Korean", new[] { 0xAC00, 0xD55C }),
+        };
+
+        /// <summary>
+        /// Writing systems the font has letters for, read from its character map (cmap), e.g. "Latin, Persian ✔, Arabic".
+        /// "Persian ✔" means the Persian-only letters پ گ ی are there too, so the font can show a Persian translation.
+        /// Null when the file can't be read.
+        /// </summary>
+        public static string CoveredScripts(string fontFile)
+        {
+            try
+            {
+                Func<int, bool> has = CharMap(File.ReadAllBytes(fontFile));
+                if (has == null)
+                    return null;
+                var names = ScriptProbes.Where(p => p.Value.All(has)).Select(p => p.Key).ToList();
+                if (names.Contains("Persian ✔"))
+                    names.Remove("Arabic"); // implied
+                if (names.Count == 0)
+                    return "symbols only";
+                return String.Join(", ", names);
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        // Lookup "does the font have this character" from the best Unicode cmap subtable (format 12 or 4).
+        static Func<int, bool> CharMap(byte[] d)
+        {
+            int font = 0;
+            if (d.Length > 16 && d[0] == 't' && d[1] == 't' && d[2] == 'c' && d[3] == 'f')
+                font = (int)U32(d, 12);
+            int numTables = U16(d, font + 4), cmap = -1;
+            for (int i = 0; i < numTables; i++)
+            {
+                int rec = font + 12 + i * 16;
+                if (Encoding.ASCII.GetString(d, rec, 4) == "cmap")
+                    cmap = (int)U32(d, rec + 8);
+            }
+            if (cmap < 0)
+                return null;
+            int count = U16(d, cmap + 2), best = -1, bestScore = 0;
+            for (int i = 0; i < count; i++)
+            {
+                int r = cmap + 4 + i * 8;
+                int platform = U16(d, r), encoding = U16(d, r + 2), sub = cmap + (int)U32(d, r + 4);
+                int format = U16(d, sub);
+                int score = format == 12 && (platform == 3 && encoding == 10 || platform == 0) ? 3
+                    : format == 4 && (platform == 3 && encoding == 1 || platform == 0) ? 2
+                    : format == 4 && platform == 3 && encoding == 0 ? 1 : 0; // symbol fonts
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    best = sub;
+                }
+            }
+            if (best < 0)
+                return null;
+            int t = best;
+            if (U16(d, t) == 12)
+            {
+                long groups = U32(d, t + 12);
+                return c =>
+                {
+                    for (long g = 0; g < groups; g++)
+                    {
+                        int p = t + 16 + (int)g * 12;
+                        if (c >= U32(d, p) && c <= U32(d, p + 4))
+                            return U32(d, p + 8) + (c - U32(d, p)) != 0;
+                    }
+                    return false;
+                };
+            }
+            int segs = U16(d, t + 6) / 2;
+            int ends = t + 14, starts = ends + segs * 2 + 2, deltas = starts + segs * 2, ranges = deltas + segs * 2;
+            return c =>
+            {
+                if (c > 0xFFFF)
+                    return false;
+                for (int s = 0; s < segs; s++)
+                {
+                    if (c > U16(d, ends + s * 2))
+                        continue;
+                    int start = U16(d, starts + s * 2);
+                    if (c < start)
+                        return false;
+                    int delta = U16(d, deltas + s * 2), rangeOff = U16(d, ranges + s * 2);
+                    if (rangeOff == 0)
+                        return ((c + delta) & 0xFFFF) != 0;
+                    int addr = ranges + s * 2 + rangeOff + (c - start) * 2;
+                    return addr + 1 < d.Length && U16(d, addr) != 0;
+                }
+                return false;
+            };
+        }
+
+        /// <summary>
+        /// Fills FontFile.UsedBy: the code methods (smali) that load the file by name, and for res/font fonts the
+        /// styles/layouts that use @font/name and the code that uses R.font.name. Slow on big apps: run in the background.
+        /// </summary>
+        public static void FindUsage(string projectDir, List<FontFile> fonts, Func<bool> cancelled)
+        {
+            var hits = fonts.ToDictionary(f => f, f => new List<string>());
+            // needle -> font: assets fonts are loaded by path ("fonts/x.ttf"), res fonts by id or "@font/x"
+            var needles = new List<KeyValuePair<string, FontFile>>();
+            var publicIds = ReadPublicIds(projectDir, "font");
+            foreach (var f in fonts.Where(x => x.RelPath.StartsWith("assets/", StringComparison.OrdinalIgnoreCase)))
+            {
+                needles.Add(new KeyValuePair<string, FontFile>("\"" + f.RelPath.Substring(7) + "\"", f));
+                needles.Add(new KeyValuePair<string, FontFile>("/" + Path.GetFileName(f.RelPath) + "\"", f));
+                needles.Add(new KeyValuePair<string, FontFile>("\"" + Path.GetFileName(f.RelPath) + "\"", f));
+            }
+            var idNeedles = new Dictionary<string, FontFile>();
+            foreach (var f in fonts.Where(x => !x.RelPath.StartsWith("assets/", StringComparison.OrdinalIgnoreCase)))
+            {
+                string id;
+                if (publicIds.TryGetValue(Path.GetFileNameWithoutExtension(f.RelPath), out id))
+                    idNeedles[id] = f;
+            }
+
+            // Big apps have tens of thousands of smali files: read them in parallel and skip a file quickly
+            // unless it mentions a font file name or the font resource type at all.
+            var idPrefixes = idNeedles.Keys.Select(k => k.Substring(0, Math.Min(6, k.Length))).Distinct().ToList();
+            var files = Directory.GetDirectories(projectDir, "smali*")
+                .SelectMany(dir => Directory.EnumerateFiles(dir, "*.smali", SearchOption.AllDirectories));
+            System.Threading.Tasks.Parallel.ForEach(files, (file, state) =>
+            {
+                if (cancelled())
+                {
+                    state.Stop();
+                    return;
+                }
+                string text = File.ReadAllText(file);
+                bool fontNames = needles.Count > 0 && (text.IndexOf(".ttf\"", StringComparison.OrdinalIgnoreCase) >= 0
+                    || text.IndexOf(".otf\"", StringComparison.OrdinalIgnoreCase) >= 0 || text.IndexOf(".ttc\"", StringComparison.OrdinalIgnoreCase) >= 0);
+                bool fontIds = idPrefixes.Any(p => text.IndexOf(p, StringComparison.Ordinal) >= 0);
+                if (!fontNames && !fontIds)
+                    return;
+                var local = new List<KeyValuePair<FontFile, string>>();
+                if (fontNames)
+                    foreach (var n in needles)
+                    {
+                        var found = new List<string>();
+                        AddCodeHits(text, n.Key, found);
+                        local.AddRange(found.Select(h => new KeyValuePair<FontFile, string>(n.Value, h)));
+                    }
+                if (fontIds)
+                    foreach (var n in idNeedles)
+                    {
+                        var found = new List<string>();
+                        AddCodeHits(text, n.Key, found);
+                        local.AddRange(found.Select(h => new KeyValuePair<FontFile, string>(n.Value, h)));
+                    }
+                if (local.Count > 0)
+                    lock (hits)
+                        foreach (var kv in local)
+                            hits[kv.Key].Add(kv.Value);
+            });
+            if (cancelled())
+                return;
+            foreach (var list in hits.Values)
+                list.Sort(StringComparer.Ordinal);
+
+            // res/font fonts in XML: font families, styles and layouts that say @font/name
+            var resFonts = fonts.Where(x => !x.RelPath.StartsWith("assets/", StringComparison.OrdinalIgnoreCase)).ToList();
+            if (resFonts.Count > 0)
+            {
+                var xmlCounts = resFonts.ToDictionary(f => f, f => new Dictionary<string, int>());
+                foreach (string file in StyleFiles(projectDir).Concat(LayoutFiles(projectDir))
+                    .Concat(Directory.GetDirectories(Path.Combine(projectDir, "res"), "font*").SelectMany(d => Directory.GetFiles(d, "*.xml"))))
+                {
+                    if (cancelled())
+                        return;
+                    string text = File.ReadAllText(file, Encoding.UTF8);
+                    string kind = file.Contains(Path.DirectorySeparatorChar + "layout") ? "layouts"
+                        : file.Contains(Path.DirectorySeparatorChar + "font") ? "font families" : "styles";
+                    foreach (var f in resFonts)
+                    {
+                        int n = Regex.Matches(text, "@font/" + Regex.Escape(Path.GetFileNameWithoutExtension(f.RelPath)) + "\\b").Count;
+                        if (n > 0)
+                            xmlCounts[f][kind] = (xmlCounts[f].ContainsKey(kind) ? xmlCounts[f][kind] : 0) + n;
+                    }
+                }
+                // XML use first: fonts in styles/layouts are the app's own UI text fonts
+                foreach (var f in resFonts)
+                    hits[f].InsertRange(0, xmlCounts[f].OrderBy(kv => kv.Key == "styles" ? 0 : kv.Key == "layouts" ? 1 : 2)
+                        .Select(kv => kv.Value + " in " + kv.Key + (kv.Key == "font families" ? "" : " (app UI text)")));
+            }
+
+            foreach (var f in fonts)
+            {
+                var list = hits[f].Distinct().ToList();
+                f.UsedBy = list.Count == 0 ? "nothing found (maybe unused, or loaded by a computed name)"
+                    : String.Join(", ", list.Take(4)) + (list.Count > 4 ? " +" + (list.Count - 4) + " more" : "");
+            }
+        }
+
+        // Adds "Class.method" for every place in a smali file that contains the needle.
+        static void AddCodeHits(string text, string needle, List<string> into)
+        {
+            int at = text.IndexOf(needle, StringComparison.Ordinal);
+            if (at < 0)
+                return;
+            Match cls = Regex.Match(text, @"^\.class [^\n]*?L([^;\n]+);", RegexOptions.Multiline);
+            string className = cls.Success ? cls.Groups[1].Value : "?";
+            className = className.Substring(className.LastIndexOf('/') + 1);
+            while (at >= 0)
+            {
+                int m = text.LastIndexOf("\n.method ", at, StringComparison.Ordinal);
+                string method = "";
+                if (m >= 0)
+                {
+                    string line = text.Substring(m + 9, Math.Min(200, text.Length - m - 9));
+                    line = line.Substring(0, Math.Max(0, line.IndexOf('(')));
+                    method = "." + line.Substring(line.LastIndexOf(' ') + 1);
+                    if (method == ".<init>" || method == ".<clinit>")
+                        method = "";
+                }
+                into.Add(className + method);
+                at = text.IndexOf(needle, at + needle.Length, StringComparison.Ordinal);
+            }
+        }
+
+        // name -> "0x7f..." for one resource type, from res/values/public.xml
+        static Dictionary<string, string> ReadPublicIds(string projectDir, string type)
+        {
+            var result = new Dictionary<string, string>();
+            string file = Path.Combine(projectDir, "res", "values", "public.xml");
+            if (!File.Exists(file))
+                return result;
+            foreach (Match m in Regex.Matches(File.ReadAllText(file, Encoding.UTF8),
+                "<public type=\"" + type + "\" name=\"([^\"]+)\" id=\"(0x[0-9a-f]+)\""))
+                result[m.Groups[1].Value] = m.Groups[2].Value;
+            return result;
         }
 
         static int U16(byte[] d, int i)
