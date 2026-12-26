@@ -426,6 +426,8 @@ namespace APKEasyTool
             currentPkgLbl.Text = pkg;
             newPkgBox.Text = pkg;
             LoadSplash();
+            if (colorsPage.Visible) // else when the tab is opened
+                LoadColors(false);
             ScanAds();
             ScanFonts();
         }

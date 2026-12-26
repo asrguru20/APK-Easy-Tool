@@ -212,6 +212,11 @@ namespace APKEasyTool
             p2.Controls.Add(BuildIconPackagePage(tip));
             tabs.TabPages.Add(p1);
             tabs.TabPages.Add(p2);
+            colorsPage.Text = "Colors";
+            colorsPage.Padding = new Padding(6);
+            colorsPage.Controls.Add(BuildColorsPage());
+            tabs.TabPages.Add(colorsPage);
+            tabs.Selected += (s, e) => { if (e.TabPage == colorsPage) LoadColors(false); };
             var p3 = new TabPage("Ads and payments") { Padding = new Padding(6) };
             p3.Controls.Add(BuildAdsPage());
             tabs.TabPages.Add(p3);

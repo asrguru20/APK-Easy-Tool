@@ -38,7 +38,7 @@ namespace APKEasyTool
             public string Background;
         }
 
-        class StyleDef
+        internal class StyleDef
         {
             public string Parent;
             public Dictionary<string, string> Items = new Dictionary<string, string>();
@@ -81,7 +81,7 @@ namespace APKEasyTool
             return element.Substring(0, element.IndexOf('>') + 1);
         }
 
-        static Dictionary<string, StyleDef> ReadStyles(string projectDir)
+        internal static Dictionary<string, StyleDef> ReadStyles(string projectDir)
         {
             var styles = new Dictionary<string, StyleDef>();
             string values = Path.Combine(projectDir, "res", "values");

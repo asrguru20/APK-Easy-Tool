@@ -1,3 +1,8 @@
+v1.83 (2026-12-26)
+- Edit app > Colors: see the app's main and most used colors and change them. Every place with the same color changes with it, dark mode is listed separately, and the original colors can be restored. Colors inside pictures, animations and code stay
+
+-------------------------------------------------
+
 v1.82 (2026-12-26)
 - Edit app > Icon, splash and package: change the color and logo of the splash screen, or make it plain, with a preview and a button to restore the app's own. Only the theme is changed, never the code; splash pages an app draws itself stay
 

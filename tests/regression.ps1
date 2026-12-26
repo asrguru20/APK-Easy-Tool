@@ -401,7 +401,7 @@ $why = ''
 Check 'shape: numbered placeholders may change places, others not' ([APKEasyTool.StringShape]::Validate('%1$s of %2$s', '%2$s / %1$s', [ref]$why) -and -not [APKEasyTool.StringShape]::Validate('%s of %d', '%d / %s', [ref]$why) -and -not [APKEasyTool.StringShape]::Validate('%1$s of %2$s', '%1$s / %1$s', [ref]$why))
 
 # ---------- Right-to-left layout ----------
-Add-Type -Path "$src\RtlLayout.cs", "$src\SplashScreen.cs" -ReferencedAssemblies System.Core, System.Drawing
+Add-Type -Path "$src\RtlLayout.cs", "$src\SplashScreen.cs", "$src\AppColors.cs" -ReferencedAssemblies System.Core, System.Drawing
 $p = NewProject
 foreach ($d in 'layout', 'values', 'drawable') { New-Item -ItemType Directory -Path "$p\res\$d" | Out-Null }
 $files = @{
@@ -530,6 +530,32 @@ $m = [IO.File]::ReadAllText("$p\AndroidManifest.xml"); $v = [IO.File]::ReadAllTe
 Check 'splash: normal app theme keeps its page background' ($m.Contains('<activity android:theme="@style/aet_splash_theme1" android:name="a.Main"/>') -and -not $v.Contains('windowBackground') -and -not [APKEasyTool.SplashScreen]::Read($p).OldAndroidToo)
 [APKEasyTool.SplashScreen]::Restore($p)
 Check 'splash: start screen without a theme restored' ((Snapshot $p) -eq $before)
+
+# ---------- App colors ----------
+$p = NewProject
+foreach ($x in 'values', 'values-night', 'layout', 'drawable') { New-Item -ItemType Directory -Path "$p\res\$x" | Out-Null }
+[IO.File]::WriteAllText("$p\AndroidManifest.xml", '<manifest><application android:theme="@style/AppTheme"/></manifest>', $utf8)
+[IO.File]::WriteAllText("$p\res\values\styles.xml", '<resources><style name="AppTheme" parent="@style/Theme.X"><item name="colorPrimary">@color/brand</item><item name="colorAccent">#0f0</item></style></resources>', $utf8)
+[IO.File]::WriteAllText("$p\res\values\colors.xml", '<resources><color name="brand">#ff4195D3</color><color name="same">#4195d3</color><color name="half">#804195d3</color><color name="none">#004195d3</color><color name="other">#ff112233</color></resources>', $utf8)
+[IO.File]::WriteAllText("$p\res\values-night\colors.xml", '<resources><color name="brand">#ff4195d3</color></resources>', $utf8)
+[IO.File]::WriteAllText("$p\res\layout\a.xml", '<View android:text="#4195d3" android:background="#4195d3" android:tint="@color/brand"/>', $utf8)
+[IO.File]::WriteAllText("$p\res\drawable\ic_launcher_x.xml", '<path android:fillColor="#4195d3"/>', $utf8)
+$before = Snapshot $p
+$g = [APKEasyTool.AppColors]::Read($p)
+$blue = $g | Where-Object { $_.Key -eq 'd#4195D3' }
+Check 'colors: same colors grouped, main ones named' ($blue.Names.Count -eq 3 -and $blue.Roles -contains 'Primary' -and ($g | Where-Object { $_.Roles -contains 'Accent' }).Original -eq '#00FF00' -and $g[0].Roles.Count -gt 0)
+$w = New-Object 'System.Collections.Generic.Dictionary[string,System.Drawing.Color]'
+$w['d#4195D3'] = $red
+$n = [APKEasyTool.AppColors]::Apply($p, $w)
+$c = [IO.File]::ReadAllText("$p\res\values\colors.xml")
+Check 'colors: all places changed, transparency kept' ($n -eq 4 -and $c.Contains('"brand">#ffc80000') -and $c.Contains('"same">#c80000') -and $c.Contains('"half">#80c80000') -and $c.Contains('"none">#004195d3'))
+Check 'colors: texts, app icon and dark mode stay' ([IO.File]::ReadAllText("$p\res\layout\a.xml").StartsWith('<View android:text="#4195d3" android:background="#c80000"') -and [IO.File]::ReadAllText("$p\res\drawable\ic_launcher_x.xml").Contains('#4195d3') -and [IO.File]::ReadAllText("$p\res\values-night\colors.xml").Contains('#ff4195d3'))
+$w['d#4195D3'] = [System.Drawing.Color]::FromArgb(17, 34, 51)
+[APKEasyTool.AppColors]::Apply($p, $w) | Out-Null
+$blue = [APKEasyTool.AppColors]::Read($p) | Where-Object { $_.Key -eq 'd#4195D3' }
+Check 'colors: changed again, not mixed with a color of the same value' ($blue.Now -eq '#112233' -and $blue.Names.Count -eq 3 -and $blue.Roles -contains 'Primary')
+[APKEasyTool.AppColors]::Restore($p)
+Check 'colors: restored exactly' ((Snapshot $p) -eq $before)
 
 if ($script:failures -gt 0) { Write-Host "$script:failures test(s) failed" -ForegroundColor Red; exit 1 }
 Write-Host 'All regression tests passed'
