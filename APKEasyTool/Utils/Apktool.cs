@@ -327,15 +327,10 @@ namespace APKEasyTool
             main.LogOutput("---------------------------\n");
             main.LogOutput(Lang.INS_APK_FILE_LOG + " " + Lang.CANCEL_ESC, MainForm.Type.Info);
 
-            string command = "install -r \"" + input + "\"";
+            string serial = await Phone.Pick(main, main);
+            bool installed = serial != null && await Phone.Install(main, serial, "install -r \"" + input + "\"", input);
 
-            int exitCode = 0;
-            await Task.Factory.StartNew(() =>
-            {
-                CMD.StartProgram(Variables.RealPath("Resources\\adb.exe"), command, true, out exitCode);
-            });
-
-            if (exitCode == 0)
+            if (installed)
             {
                 main.LogOutput("\n" + Lang.INS_SUCCESS_MBOX, MainForm.Type.Info);
 
@@ -344,15 +339,12 @@ namespace APKEasyTool
             }
             else
             {
-                main.LogOutput("\n" + Lang.INS_FAIL_MBOX, MainForm.Type.Error);
-                main.Log("\n" + Lang.PLEASE_READ_FAQ + "\nhttps://forum.xda-developers.com/t/tool-windows-apk-easy-tool-v1-58-3-dec-2020.3333960/#post-65775601", Color.Yellow);
-
                 if (!MainClass.isSidedLogOpened)
                     main.tMain.SelectedIndex = 2;
             }
 
             main.EnableForm();
-            return exitCode == 0;
+            return installed;
         }
 
         /// <summary>

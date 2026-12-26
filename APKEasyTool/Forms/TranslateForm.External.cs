@@ -44,13 +44,41 @@ namespace APKEasyTool
             rtlChk.AutoSize = true;
             rtlChk.Visible = false;
             rtlChk.Padding = new Padding(0, 4, 0, 0);
-            tip.SetToolTip(rtlChk, "Sets dir=\"rtl\" on the web app's <html>, so Persian/Arabic pages are laid out right-to-left.");
+            tip.SetToolTip(rtlChk, "Optional. Lays the app out from right to left (menus, icons, margins).\n" +
+                "\"New language\": on phones set to that language. \"Replace the app's own texts\": on every phone.\n" +
+                "Applied with Save; untick and Save to take it back. Test the app afterwards.");
             rtlChk.CheckedChanged += (s, e) => dirty = true;
 
             bar.Controls.Add(new Label { Text = "Texts from:", AutoSize = true, Padding = new Padding(0, 6, 0, 0) });
             bar.Controls.Add(sourceBox);
             bar.Controls.Add(singleWordsChk);
             bar.Controls.Add(rtlChk);
+        }
+
+        // Normal Android apps: right-to-left layout as ticked. Web apps get theirs with their texts.
+        bool rtlOffered; // Visible can't tell: it is false while another tab is open
+        bool ApplyRtl()
+        {
+            if (currentSource != TextSource.Android || !rtlOffered)
+                return true;
+            try
+            {
+                Cursor = Cursors.WaitCursor;
+                if (rtlChk.Checked)
+                    RtlLayout.Apply(projectDir, applyDefaultChk.Checked);
+                else
+                    RtlLayout.Undo(projectDir);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "The texts were saved, but the right-to-left layout could not be changed:\n" + ex.Message, Program.Name, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return false;
+            }
+            finally
+            {
+                Cursor = Cursors.Default;
+            }
         }
 
         void SourceBox_Changed(object sender, EventArgs e)
@@ -98,11 +126,16 @@ namespace APKEasyTool
         {
             bool web = currentSource == TextSource.Web;
             singleWordsChk.Visible = web;
-            rtlChk.Visible = web;
+            bool android = currentSource == TextSource.Android;
+            rtlOffered = android && (rtl || RtlLayout.IsApplied(projectDir));
+            rtlChk.Visible = web || rtlOffered;
             grid.Columns["Where"].Visible = currentSource != TextSource.Android;
             modeAddRadio.Enabled = currentSource != TextSource.Web;
             if (currentSource == TextSource.Android)
+            {
+                rtlChk.Checked = RtlLayout.IsApplied(projectDir);
                 return;
+            }
 
             suppressSourceChange = true;
             rtlChk.Checked = rtl;

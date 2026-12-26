@@ -1,3 +1,12 @@
+v1.79 (2026-12-26)
+- Install: when the phone refuses an app, the reason is explained in plain words. If the same app with another key is in the way, it can be uninstalled and the install tried again (asks first). With several phones connected you choose one
+- Split APK, stores, phone button: "Find out why the app crashes on the phone" starts the app, waits for the crash and shows its cause, with a likely explanation and a copy button
+- Edit app: "Review translation" lists translations that are broken, not translated, much too long, inconsistent, have other numbers or Arabic letters instead of Persian ones; correct them right in the list
+- Edit app: "Right-to-left layout" also for normal Android apps (optional, off by default). Turns margins, alignment and arrows around; "Replace the app's own texts" does it on every phone, "New language" on phones set to that language. Untick and save to take it back
+- Translations of texts with a lone <br>, and ones that put numbered placeholders (%1$s, %2$s) in another order, are no longer refused
+
+-------------------------------------------------
+
 v1.78 (2026-12-26)
 - Edit app: texts in lists (menus, settings choices; res/values/arrays.xml) are shown and translated too, also by Auto-translate and "Bring from old version". Lists the app's code works with (ids, setting values) are left out
 - Update window: gets the new version and changelog from this project's GitHub releases and checks the download; "Check for updates" in Options works again

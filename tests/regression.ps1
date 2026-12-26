@@ -6,7 +6,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $src = Join-Path $root 'APKEasyTool\Utils'
 Add-Type -Path "$src\ExternalTexts.cs", "$src\FontTools.cs", "$src\KeystorePassword.cs" `
     -ReferencedAssemblies System.Core, System.Web.Extensions, System.Security, System.Drawing
-Add-Type -Path "$src\StringShape.cs", "$src\TranslateTargets.cs", "$src\AiTranslator.cs" `
+Add-Type -Path "$src\StringShape.cs", "$src\TranslateTargets.cs", "$src\AiTranslator.cs", "$src\TranslationReview.cs" `
     -ReferencedAssemblies System.Core, System.Xml, System.Web.Extensions, System.Security, System.Net.Http
 
 $script:failures = 0
@@ -346,6 +346,103 @@ Check 'update: versions compared as numbers' ([APKEasyTool.Updates]::IsNewer('1.
 [IO.File]::WriteAllText("$p\u.zip", 'abc'); $ok = [APKEasyTool.Updates]::IsIntact("$p\u.zip", $rel)
 [IO.File]::WriteAllText("$p\u.zip", 'abd')
 Check 'update: damaged download refused' ($ok -and -not [APKEasyTool.Updates]::IsIntact("$p\u.zip", $rel))
+
+# ---------- Phone: install errors and crash cause ----------
+Add-Type -Path "$src\PhoneTools.cs" -ReferencedAssemblies System.Core
+$devices = [APKEasyTool.PhoneTools]::ParseDevices("List of devices attached`r`nR58M12 device product:a model:SM_A515F device:a51 transport_id:1`r`nemulator-5554 offline transport_id:2`r`nabc unauthorized usb:1`r`n")
+Check 'phone: list read' ($devices.Count -eq 3 -and $devices[0].Ready -and $devices[0].Model -eq 'SM_A515F' -and -not $devices[1].Ready -and -not $devices[2].Ready)
+Check 'phone: one ready phone is enough' ([APKEasyTool.PhoneTools]::NoDeviceReason($devices) -eq $null)
+$devices.RemoveAt(0)
+Check 'phone: not allowed yet is explained' ([APKEasyTool.PhoneTools]::NoDeviceReason($devices) -match 'tap Allow')
+Check 'phone: none connected is explained' ([APKEasyTool.PhoneTools]::NoDeviceReason([APKEasyTool.PhoneTools]::ParseDevices("List of devices attached`n")) -match 'USB debugging')
+$e = [APKEasyTool.PhoneTools]::ExplainInstall('adb: failed to install a.apk: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package com.example.app signatures do not match newer version; ignoring!]')
+Check 'install: other key explained, package found' ($e.UninstallHelps -and $e.Package -eq 'com.example.app' -and $e.Text -match 'another key')
+$e = [APKEasyTool.PhoneTools]::ExplainInstall('Failure [INSTALL_FAILED_NO_MATCHING_ABIS: Failed to extract native libraries, res=-113]')
+Check 'install: other processor explained, no uninstall offered' (-not $e.UninstallHelps -and $e.Text -match 'processor')
+$e = [APKEasyTool.PhoneTools]::ExplainInstall('Failure [-124: Failed parse during installPackageLI: Targeting R+ (version 30 and above) requires the resources.arsc of installed APKs to be stored uncompressed and aligned on a 4-byte boundary]')
+Check 'install: resources.arsc explained' ($e.Text -match 'Zipalign')
+Check 'install: unknown error still says something' ([APKEasyTool.PhoneTools]::ExplainInstall('Failure [SOMETHING]').Text -ne '')
+
+$log = @'
+--------- beginning of crash
+12-26 03:19:01.000  9000  9000 E AndroidRuntime: FATAL EXCEPTION: main
+12-26 03:19:01.000  9000  9000 E AndroidRuntime: Process: com.other.app, PID: 9000
+12-26 03:19:01.000  9000  9000 E AndroidRuntime: java.lang.OutOfMemoryError: other
+12-26 03:19:06.123  1234  1234 E AndroidRuntime: FATAL EXCEPTION: main
+12-26 03:19:06.123  1234  1234 E AndroidRuntime: Process: com.example.app, PID: 1234
+12-26 03:19:06.123  1234  1234 E AndroidRuntime: java.lang.RuntimeException: Unable to start activity ComponentInfo{com.example.app/.Main}
+12-26 03:19:06.123  1234  1234 E AndroidRuntime: 	at android.app.ActivityThread.performLaunchActivity(ActivityThread.java:3449)
+12-26 03:19:06.123  1234  1234 E AndroidRuntime: Caused by: java.util.UnknownFormatConversionException: Conversion = ' '
+12-26 03:19:06.123  1234  1234 E AndroidRuntime: 	at java.util.Formatter.format(Formatter.java:1)
+'@
+$c = [APKEasyTool.PhoneTools]::FindCrash($log, 'com.example.app')
+Check 'crash: innermost cause of the right app' ($c.Title -match '^java.util.UnknownFormatConversionException' -and $c.Hint -match 'placeholder' -and $c.Details -notmatch 'OutOfMemory')
+Check 'crash: other apps are not blamed' ([APKEasyTool.PhoneTools]::FindCrash($log, 'com.example') -eq $null)
+$c = [APKEasyTool.PhoneTools]::FindCrash(@'
+12-26 03:19:06.123  77  77 F DEBUG   : pid: 1234, tid: 1234, name: main  >>> com.example.app <<<
+12-26 03:19:06.123  77  77 F DEBUG   : signal 6 (SIGABRT), code -1 (SI_QUEUE), fault addr --------
+12-26 03:19:06.123  77  77 F DEBUG   :       #00 pc 0004e  /apex/com.android.runtime/lib64/bionic/libc.so (abort+164)
+12-26 03:19:06.123  77  77 F DEBUG   :       #01 pc 01234  /data/app/x/lib/arm64/libgame.so (Java_x+4)
+'@, 'com.example.app')
+Check 'crash: native library named' ($c.Title -match '^signal 6' -and $c.Hint -match 'libgame.so')
+Check 'crash: hang recognised' ([APKEasyTool.PhoneTools]::FindCrash('12-26 03:19:06.123  77  77 E ActivityManager: ANR in com.example.app (com.example.app/.Main)', 'com.example.app').Title -match 'stopped responding')
+
+# ---------- Translation review ----------
+$rows = New-Object 'System.Collections.Generic.List[string[]]'
+@(@('ok','Save changes','ذخیرهٔ تغییرات'), @('ph','You have %d days','شما روز دارید'), @('same','Learn more here','Learn more here'), @('long','Settings','تنظیمات مربوط به این برنامه'),
+  @('c1','Cancel','لغو'), @('c2','Cancel','لغو'), @('c3','Cancel','انصراف'), @('ar','Book','كتاب'), @('num','Free for 30 days','۲۰ روز رایگان'), @('numok','Free for 30 days','۳۰ روز رایگان'),
+  @('brand','Duolingo','Duolingo'), @('font','sans-serif-medium','sans-serif-medium'), @('br','Equal to<br>%d a month','معادل<br>%d در ماه'), @('empty','Next','')) | ForEach-Object { $rows.Add([string[]]$_) }
+$found = @{}; [APKEasyTool.TranslationReview]::Check($rows, 'fa') | ForEach-Object { $found[$_.Name] = $_.Problem }
+Check 'review: broken, untranslated, long, inconsistent, letters, numbers' ($found['ph'] -match '^Broken' -and $found['same'] -match 'Not translated' -and $found['long'] -match 'longer' -and $found['c3'] -match 'لغو' -and $found['ar'] -match 'Arabic' -and $found.ContainsKey('num'))
+Check 'review: good, brand and empty ones are not listed' (-not ($found.ContainsKey('ok') -or $found.ContainsKey('c1') -or $found.ContainsKey('brand') -or $found.ContainsKey('font') -or $found.ContainsKey('br') -or $found.ContainsKey('empty')))
+Check 'review: Persian letters corrected' ([APKEasyTool.TranslationReview]::FixPersianLetters('كتابي') -eq 'کتابی')
+
+$why = ''
+Check 'shape: numbered placeholders may change places, others not' ([APKEasyTool.StringShape]::Validate('%1$s of %2$s', '%2$s / %1$s', [ref]$why) -and -not [APKEasyTool.StringShape]::Validate('%s of %d', '%d / %s', [ref]$why) -and -not [APKEasyTool.StringShape]::Validate('%1$s of %2$s', '%1$s / %1$s', [ref]$why))
+
+# ---------- Right-to-left layout ----------
+Add-Type -Path "$src\RtlLayout.cs" -ReferencedAssemblies System.Core, System.Drawing
+$p = NewProject
+foreach ($d in 'layout', 'values', 'drawable') { New-Item -ItemType Directory -Path "$p\res\$d" | Out-Null }
+$files = @{
+  'AndroidManifest.xml' = '<manifest package="a.b"><application android:label="x" android:supportsRtl="false" android:theme="@style/App"><activity android:name=".A" android:theme="@style/Empty"/></application></manifest>'
+  'res\layout\a.xml' = '<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout android:gravity="left|center_vertical" xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto">
+    <TextView android:text="a > b" android:paddingLeft="4.0dp" android:layout_marginRight="2.0dp" app:layout_constraintLeft_toLeftOf="parent" />
+    <TextView android:paddingLeft="4.0dp" android:paddingStart="5.0dp" />
+    <View android:layout_gravity="left|right" />
+</LinearLayout>'
+  'res\layout\drawer.xml' = '<androidx.drawerlayout.widget.DrawerLayout><FrameLayout /><ListView android:layout_gravity="left"><View android:layout_gravity="right" /></ListView></androidx.drawerlayout.widget.DrawerLayout>'
+  'res\values\styles.xml' = '<resources>
+    <style name="App" parent="@style/Base">
+        <item name="android:paddingLeft">1.0dp</item>
+    </style>
+    <style name="Empty" parent="@style/App" />
+    <style name="Other"><item name="android:gravity">left</item></style>
+</resources>'
+  'res\values\attrs.xml' = '<resources><attr name="layout_constraintLeft_toLeftOf" format="reference" /><attr name="layout_constraintStart_toStartOf" format="reference" /></resources>'
+  'res\drawable\ic_arrow_back.xml' = '<vector android:height="24.0dp"><path android:pathData="M1,1" /></vector>'
+  'res\drawable\ic_skip_next.xml' = '<vector android:height="24.0dp"><path android:pathData="M1,1" /></vector>'
+}
+foreach ($f in $files.Keys) { [IO.File]::WriteAllText("$p\$f", $files[$f], $utf8) }
+function Now($f) { return [IO.File]::ReadAllText("$p\$f") }
+New-Item -ItemType Directory -Path "$p\res\drawable-hdpi" | Out-Null
+$png = New-Object System.Drawing.Bitmap 2, 1; $png.SetPixel(0, 0, [System.Drawing.Color]::Red); $png.SetPixel(1, 0, [System.Drawing.Color]::Blue); $png.Save("$p\res\drawable-hdpi\btn_back.png"); $png.Save("$p\res\drawable-hdpi\ic_forward_30_white_24.png"); $png.Dispose()
+[APKEasyTool.RtlLayout]::Apply($p, $false) | Out-Null
+$png = New-Object System.Drawing.Bitmap "$p\res\drawable-ldrtl-hdpi\btn_back.png"
+Check 'rtl: picture arrow mirrored, player button not' ($png.GetPixel(0, 0).B -eq 255 -and $png.GetPixel(1, 0).R -eq 255 -and -not (Test-Path "$p\res\drawable-ldrtl-hdpi\ic_forward_30_white_24.png")); $png.Dispose()
+$a = Now 'res\layout\a.xml'
+Check 'rtl: sides follow the direction' ($a.Contains('android:gravity="start|center_vertical"') -and $a.Contains('android:text="a > b" android:paddingStart="4.0dp" android:layout_marginEnd="2.0dp" app:layout_constraintStart_toStartOf="parent"'))
+Check 'rtl: own start value and full width kept' ($a.Contains('android:paddingLeft="4.0dp" android:paddingStart="5.0dp"') -and $a.Contains('"left|right"'))
+Check 'rtl: side menu keeps its side, its content does not' ((Now 'res\layout\drawer.xml').Contains('<ListView android:layout_gravity="left"><View android:layout_gravity="end"'))
+Check 'rtl: manifest, styles and arrows' ((Now 'AndroidManifest.xml').Contains('supportsRtl="true"') -and (Now 'res\values\styles.xml').Contains('"android:paddingStart">1.0dp') -and (Now 'res\drawable\ic_arrow_back.xml').Contains('autoMirrored="true"') -and (Now 'res\drawable\ic_skip_next.xml') -eq $files['res\drawable\ic_skip_next.xml'])
+Check 'rtl: not forced on other languages' (-not (Now 'res\values\styles.xml').Contains('layoutDirection'))
+[APKEasyTool.RtlLayout]::Apply($p, $true) | Out-Null
+Check 'rtl: forced for every phone only in the app''s themes' (([regex]::Matches((Now 'res\values\styles.xml'), 'layoutDirection')).Count -eq 2 -and (Now 'res\values\styles.xml') -match 'name="App"[^>]*>\s*<item name="android:layoutDirection">rtl')
+$text = (Now 'res\layout\a.xml').Replace('a > b', 'edited later'); [IO.File]::WriteAllText("$p\res\layout\a.xml", $text, $utf8)
+[APKEasyTool.RtlLayout]::Undo($p)
+$same = $true; foreach ($f in $files.Keys) { if ((Now $f) -ne $files[$f].Replace('a > b', 'edited later')) { $same = $false; Write-Host "  differs: $f" } }
+Check 'rtl: undone exactly, later edits stay' ($same -and -not (Test-Path "$p\res\drawable-ldrtl-hdpi") -and -not [APKEasyTool.RtlLayout]::IsApplied($p))
 
 if ($script:failures -gt 0) { Write-Host "$script:failures test(s) failed" -ForegroundColor Red; exit 1 }
 Write-Host 'All regression tests passed'

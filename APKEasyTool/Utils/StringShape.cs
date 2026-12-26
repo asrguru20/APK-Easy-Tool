@@ -153,13 +153,14 @@ namespace APKEasyTool
             var a = Split(source);
             var b = Split(translation);
 
-            string tagProblem;
+            string tagProblem, ignored;
             if (!SameSequence(a.Tags, b.Tags, "tag", out tagProblem))
             {
                 reason = tagProblem;
                 return false;
             }
-            if (!Balanced(b.Tags, out tagProblem))
+            // Some originals have a lone <br> or <Image>: then the translation may have it too.
+            if (!Balanced(b.Tags, out tagProblem) && Balanced(a.Tags, out ignored))
             {
                 reason = tagProblem;
                 return false;
@@ -169,6 +170,12 @@ namespace APKEasyTool
                 reason = "placeholders changed (" + String.Join(" ", a.Placeholders.ToArray()) + " -> " +
                     String.Join(" ", b.Placeholders.ToArray()) + ")";
                 return false;
+            }
+            // Numbered ones (%1$s ... %2$s) may change places: other languages have another word order.
+            if (a.Placeholders.TrueForAll(x => x.Contains("$")) && b.Placeholders.TrueForAll(x => x.Contains("$")))
+            {
+                a.Placeholders.Sort(StringComparer.Ordinal);
+                b.Placeholders.Sort(StringComparer.Ordinal);
             }
             for (int i = 0; i < a.Placeholders.Count; i++)
             {

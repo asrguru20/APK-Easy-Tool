@@ -94,14 +94,27 @@ namespace APKEasyTool.Utils
             }
         }
 
+        static void Capture(StringBuilder captured, string line)
+        {
+            if (captured != null && line != null)
+                lock (captured)
+                    captured.AppendLine(line);
+        }
+
         public static void StartProgram(string filename, string commandLine, bool logoutput, out int ExitCode)
         {
-            StartProgram(filename, commandLine, logoutput, null, out ExitCode);
+            StartProgram(filename, commandLine, logoutput, null, null, out ExitCode);
         }
 
         /// <param name="env">Extra environment variables, e.g. a password passed as "env:NAME" so it never
         /// appears in the command line or the log.</param>
         public static void StartProgram(string filename, string commandLine, bool logoutput, IDictionary<string, string> env, out int ExitCode)
+        {
+            StartProgram(filename, commandLine, logoutput, env, null, out ExitCode);
+        }
+
+        /// <param name="captured">Also collects everything the program writes (locked on itself while appending).</param>
+        public static void StartProgram(string filename, string commandLine, bool logoutput, IDictionary<string, string> env, StringBuilder captured, out int ExitCode)
         {
             main.LogOutput("Command: " + filename + " " + commandLine + "\n");
 
@@ -123,12 +136,14 @@ namespace APKEasyTool.Utils
 
                 p.OutputDataReceived += (s, o) =>
                 {
+                    Capture(captured, o.Data);
                     if (logoutput && o.Data != null)
                         main.LogOutput(o.Data);
                     //Debug.WriteLine(o.Data);
                 };
                 p.ErrorDataReceived += (s, o) =>
                 {
+                    Capture(captured, o.Data);
                     if (o.Data != null)
                         main.LogOutput(o.Data);
                     //Debug.WriteLine(o.Data);

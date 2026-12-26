@@ -170,6 +170,10 @@ namespace APKEasyTool
             row3.Controls.Add(copyAiBtn);
             row3.Controls.Add(pasteAiBtn);
             AddAiControls(row3, tip);
+            var reviewBtn = new Button { Text = "Review translation...", AutoSize = true };
+            reviewBtn.Click += Review_Click;
+            tip.SetToolTip(reviewBtn, "Finds translations that are broken, unfinished, much too long or inconsistent.");
+            row3.Controls.Add(reviewBtn);
 
             // Grid
             grid.Dock = DockStyle.Fill;
@@ -613,6 +617,8 @@ namespace APKEasyTool
             if (!SaveStrings(false))
                 return;
             if (!ApplyIconPackage())
+                return;
+            if (!ApplyRtl())
                 return;
             MessageBox.Show(this, "Saved.\n\nNow press Compile in the main window, then install the new APK" +
                 "\n(uninstall the original app first, unless you changed the package name: the signature is different).",

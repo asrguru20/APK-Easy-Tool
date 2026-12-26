@@ -166,14 +166,12 @@ namespace APKEasyTool
                 }
 
                 string adb = Variables.RealPath("Resources\\adb.exe");
-                int exitCode = 0;
-                string command = "install-multiple -r " + String.Join(" ", apks.Select(a => "\"" + a + "\""));
-                await Task.Factory.StartNew(() => CMD.StartProgram(adb, command, true, out exitCode));
-                if (exitCode != 0)
-                {
-                    main.LogOutput("\n" + Lang.INS_FAIL_MBOX, MainForm.Type.Error);
+                string serial = await Phone.Pick(main, main);
+                if (serial == null)
                     return false;
-                }
+                string command = "install-multiple -r " + String.Join(" ", apks.Select(a => "\"" + a + "\""));
+                if (!await Phone.Install(main, serial, command, apks.FirstOrDefault(a => Path.GetFileName(a).Equals("base.apk", StringComparison.OrdinalIgnoreCase)) ?? apks[0]))
+                    return false;
                 main.LogOutput("\n" + Lang.INS_SUCCESS_MBOX, MainForm.Type.Info);
 
                 var failed = new List<string>();
@@ -183,9 +181,9 @@ namespace APKEasyTool
                     int mkdirCode = 0, pushCode = 0;
                     await Task.Factory.StartNew(() =>
                     {
-                        CMD.StartProgram(adb, "shell mkdir -p \"" + remoteDir + "\"", true, out mkdirCode);
+                        CMD.StartProgram(adb, "-s \"" + serial + "\" shell mkdir -p \"" + remoteDir + "\"", true, out mkdirCode);
                         if (mkdirCode == 0)
-                            CMD.StartProgram(adb, "push \"" + obb.Key + "\" \"" + remoteDir + "/\"", true, out pushCode);
+                            CMD.StartProgram(adb, "-s \"" + serial + "\" push \"" + obb.Key + "\" \"" + remoteDir + "/\"", true, out pushCode);
                     });
                     if (mkdirCode != 0 || pushCode != 0)
                         failed.Add(Path.GetFileName(obb.Key) + (mkdirCode != 0 ? " (could not create " + remoteDir + ")" : ""));

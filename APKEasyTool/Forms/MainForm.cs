@@ -289,19 +289,21 @@ namespace APKEasyTool
             splitBtn = new Button
             {
                 Name = "splitBtn",
-                Text = "Split APK / store APKs ...",
+                Text = "Split APK, stores, phone ...",
                 Font = openZipApk.Font,
                 Location = new Point(rebuildApiLvl.Left, label96.Top),
                 Size = translateBtn.Size,
                 UseVisualStyleBackColor = true
             };
-            toolTip1.SetToolTip(splitBtn, "Merge an .apks/.xapk/.apkm bundle into one APK, or install it on the phone.\nTip: dropping or browsing a bundle merges it automatically before Decompile.\n\nOr make a smaller APK for each processor type (arm64-v8a, armeabi-v7a).");
+            toolTip1.SetToolTip(splitBtn, "Merge an .apks/.xapk/.apkm bundle into one APK, or install it on the phone.\nTip: dropping or browsing a bundle merges it automatically before Decompile.\n\nOr make a smaller APK for each processor type (arm64-v8a, armeabi-v7a), or find out why the app crashes on the phone.");
             var menu = new ContextMenuStrip();
             menu.Items.Add("Merge into one installable APK...", null, (s, e) => PickSplit(f => SplitApk.MergeToInstallable(this, f)));
             menu.Items.Add("Install on phone (all parts + OBB data)...", null, (s, e) => PickSplit(f => SplitApk.Install(this, f)));
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Compile, then prepare for Cafe Bazaar / Myket (one smaller APK per processor)...", null, (s, e) => CompilePerProcessor());
             menu.Items.Add("Prepare a finished APK for Cafe Bazaar / Myket...", null, (s, e) => PickForProcessors());
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("Find out why the app crashes on the phone...", null, (s, e) => FindCrash());
             splitBtn.Click += (sender, e) => menu.Show(splitBtn, new Point(0, splitBtn.Height));
             tabMain.Controls.Add(splitBtn);
             splitBtn.BringToFront();
@@ -312,6 +314,16 @@ namespace APKEasyTool
         string CompiledApk
         {
             get { return Directory.Exists(pathOfCom.Text) && comNameTextBox.Text != "" ? Path.Combine(pathOfCom.Text, comNameTextBox.Text + ".apk") : ""; }
+        }
+
+        async void FindCrash()
+        {
+            // The compiled APK is what gets installed; without one, the open project knows the name.
+            string package = await Phone.PackageOf(CompiledApk);
+            string project = decApkBtn.Enabled ? Path.Combine(pathOfDec.Text, decNameTextBox.Text) : pathOfApk.Text;
+            if (package == "" && File.Exists(Path.Combine(project, "AndroidManifest.xml")))
+                package = AppEditTools.GetPackage(project);
+            await Phone.ShowCrash(this, package);
         }
 
         async void CompilePerProcessor()
