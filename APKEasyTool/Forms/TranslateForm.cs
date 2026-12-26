@@ -38,6 +38,8 @@ namespace APKEasyTool
         readonly Button saveBtn = new Button();
 
         DataTable table;
+        // name -> original text as shown in the grid, used to check tags/placeholders before saving.
+        Dictionary<string, string> originalDisplay = new Dictionary<string, string>();
         string projectDir;
         string loadedLang;
         string originalAppName = "";
@@ -85,6 +87,7 @@ namespace APKEasyTool
         void BuildUi()
         {
             var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(8) };
+            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); // never wider than the window
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -92,7 +95,7 @@ namespace APKEasyTool
             Controls.Add(root);
 
             // Row 1: folder + language
-            var row1 = NewRow(6);
+            var row1 = NewRow(7);
             row1.ColumnStyles[1] = new ColumnStyle(SizeType.Percent, 100);
             folderBox.ReadOnly = true;
             folderBox.Dock = DockStyle.Fill;
@@ -111,6 +114,10 @@ namespace APKEasyTool
             row1.Controls.Add(Lbl("Language code:"), 3, 0);
             row1.Controls.Add(langBox, 4, 0);
             row1.Controls.Add(loadBtn, 5, 0);
+            var transferBtn = new Button { Text = "Bring from old version...", AutoSize = true };
+            transferBtn.Click += TransferBtn_Click;
+            new ToolTip().SetToolTip(transferBtn, "The app was updated? Open the NEW version here, press this button and choose the folder\nof the old version you translated: its translation, app name, icon and package name come over.");
+            row1.Controls.Add(transferBtn, 6, 0);
             root.Controls.Add(row1, 0, 0);
 
             // Row 2: app name
@@ -124,9 +131,13 @@ namespace APKEasyTool
             row2.Controls.Add(Lbl("App name:"), 0, 0);
             row2.Controls.Add(appNameBox, 1, 0);
             row2.Controls.Add(appNameInfo, 2, 0);
-            langInfo.AutoSize = true;
+            // Apps with dozens of languages: shorten the list instead of pushing the buttons out of the window.
+            row2.ColumnStyles[3] = new ColumnStyle(SizeType.Percent, 100);
+            langInfo.AutoSize = false;
+            langInfo.AutoEllipsis = true;
+            langInfo.Dock = DockStyle.Fill;
+            langInfo.TextAlign = ContentAlignment.MiddleLeft;
             langInfo.ForeColor = SystemColors.GrayText;
-            langInfo.Anchor = AnchorStyles.Left;
             langInfo.Padding = new Padding(S(24), 0, 0, 0);
             row2.Controls.Add(langInfo, 3, 0);
             root.Controls.Add(row2, 0, 1);
@@ -259,9 +270,9 @@ namespace APKEasyTool
             get { return (langBox.Text ?? "").Trim(); }
         }
 
-        string DefaultStringsPath { get { return Path.Combine(projectDir, "res", "values", "strings.xml"); } }
+        string DefaultStringsPath { get { return TranslateTargets.DefaultStringsFile(projectDir); } }
         string BackupPath { get { return Path.Combine(projectDir, BackupFileName); } }
-        string TargetStringsPath { get { return Path.Combine(projectDir, "res", "values-" + loadedLang, "strings.xml"); } }
+        string TargetStringsPath { get { return TranslateTargets.StringsFile(projectDir, loadedLang); } }
 
         void LoadProject()
         {
@@ -308,6 +319,12 @@ namespace APKEasyTool
                     table.Rows.Add(kv.Key, ToDisplay(kv.Value), tr == null ? "" : ToDisplay(tr), "");
                 }
                 int pluralRows = AddPluralRows(); // texts with a number (res/values/plurals.xml)
+                originalDisplay = new Dictionary<string, string>();
+                foreach (var kv in originals)
+                    originalDisplay[kv.Key] = ToDisplay(kv.Value);
+                foreach (var kv in ReadPlurals(PluralsOriginalPath, true))
+                    originalDisplay[kv.Key] = ToDisplay(kv.Value);
+
                 table.AcceptChanges();
                 grid.DataSource = table;
 
@@ -492,10 +509,11 @@ namespace APKEasyTool
             var row = grid.Rows[e.RowIndex];
             string tr = row.Cells["Translation"].Value as string;
             string orig = row.Cells["Original"].Value as string;
-            if (!String.IsNullOrEmpty(tr) && !SamePlaceholders(orig, tr))
+            string why;
+            if (!String.IsNullOrEmpty(tr) && !StringShape.Validate(orig, tr, out why))
             {
                 e.CellStyle.BackColor = Color.FromArgb(255, 225, 225);
-                SetTip(row.Cells["Translation"], "Placeholders (%s, %d, %1$s ...) differ from the original. The app may crash when it shows this text.");
+                SetTip(row.Cells["Translation"], why + ". The app may show the tag as text or crash when it shows this text.");
             }
             else
             {
@@ -607,6 +625,7 @@ namespace APKEasyTool
                 return SaveExternal(silent);
             if (!silent)
                 grid.EndEdit();
+            lastRejected = null;
             try
             {
                 var translations = new Dictionary<string, string>();
@@ -627,6 +646,36 @@ namespace APKEasyTool
                             r["Translation"] = appName;
                     }
 
+                // Translations that lost or changed a tag/placeholder are not written (the file keeps what it had);
+                // the auto-translate path already refuses them, this catches hand edits and old files too.
+                var broken = new List<string>();
+                foreach (string key in translations.Keys.ToList())
+                {
+                    string src;
+                    string why;
+                    if (translations[key] != "" && originalDisplay.TryGetValue(key, out src) &&
+                        !StringShape.Validate(src, translations[key], out why))
+                        broken.Add(key + ": " + why);
+                }
+                if (broken.Count > 0)
+                {
+                    lastRejected = broken;
+                    if (!silent)
+                    {
+                        string list = String.Join("\n", broken.Take(12).ToArray()) +
+                            (broken.Count > 12 ? "\n... and " + (broken.Count - 12) + " more" : "");
+                        if (MessageBox.Show(this, "These translations changed the tags or placeholders of the original, so the app\n" +
+                            "may show the tag as text or crash when it shows them:\n\n" + list +
+                            "\n\nSave them anyway? (No keeps the text that is already in the file for them.)",
+                            Program.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                            foreach (string key in broken.Select(b => b.Substring(0, b.IndexOf(':'))).ToList())
+                                translations.Remove(key);
+                    }
+                    else
+                        foreach (string key in broken.Select(b => b.Substring(0, b.IndexOf(':'))).ToList())
+                            translations.Remove(key);
+                }
+
                 // Plural rows ("plurals:name:quantity") go to plurals.xml, everything else to strings.xml.
                 var plurals = new Dictionary<string, string>();
                 foreach (string key in translations.Keys.Where(k => k.StartsWith(PluralPrefix)).ToList())
@@ -639,7 +688,7 @@ namespace APKEasyTool
                 WriteTargetPlurals(plurals);
 
                 bool writeDefault = applyDefaultChk.Checked;
-                if (writeDefault || (renameApp && appLabelStringNames.Count > 0) || File.Exists(BackupPath))
+                if (TranslateTargets.WritesDefault(writeDefault, renameApp && appLabelStringNames.Count > 0, File.Exists(BackupPath)))
                     WriteDefault(translations, writeDefault, renameApp ? appName : null);
                 if (writeDefault || File.Exists(PluralsBackupPath))
                     WriteDefaultPlurals(plurals, writeDefault);

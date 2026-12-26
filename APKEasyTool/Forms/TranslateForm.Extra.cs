@@ -4,6 +4,7 @@ using System.Data;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -15,6 +16,7 @@ namespace APKEasyTool
     {
         string settingsFile;
         string lastSaveError; // message of the last failed save (auto-save or Save)
+        List<string> lastRejected; // translations the last save left out: "name: why"
         CancellationTokenSource cts;
 
         readonly Button autoBtn = new Button();
@@ -161,16 +163,18 @@ namespace APKEasyTool
                     saveNote = SaveStrings(true) ? " (saved)" : " (NOT saved: " + lastSaveError + ")";
                 }
                 progressBar.Value = Math.Min(progressBar.Maximum, p.Done + p.Failed);
-                SetStatus(p.Status ?? ("Translated " + p.Done + " of " + p.Total + (p.Failed > 0 ? ", " + p.Failed + " failed" : "") + saveNote));
+                SetStatus(p.Status ?? ("Translated " + p.Done + " of " + p.Total + (p.Failed > 0 ? ", " + p.Failed + " failed" : "") +
+                    (p.Rejected > 0 ? ", " + p.Rejected + " refused (broken tags)" : "") + saveNote));
                 UpdateCount();
             });
 
             // Progress reports are posted to this UI thread before the awaited task completes,
             // so every received translation is in the table when the final save below runs.
             string outcome;
+            AiTranslator ai = new AiTranslator(settings) { Guide = LoadGuide() };
             try
             {
-                await new AiTranslator(settings) { Guide = LoadGuide() }.TranslateAll(items, loadedLang, progress, cts.Token);
+                await ai.TranslateAll(items, loadedLang, progress, cts.Token);
                 outcome = "done";
             }
             catch (OperationCanceledException)
@@ -205,6 +209,26 @@ namespace APKEasyTool
                 ? done + " translated texts are saved."
                 : "Saving FAILED: " + lastSaveError + "\nThe " + done + " translations are still in the table: fix the problem and press Save.";
 
+            // Texts whose tags/placeholders broke: the previous text stays, and the reason goes to a file.
+            string refusalNote = "";
+            if (ai.RejectedCount > 0)
+            {
+                string report = ai.RejectedReport();
+                try
+                {
+                    File.WriteAllText(Path.Combine(projectDir, "aet_translate_refused.txt"), report, new UTF8Encoding(false));
+                    refusalNote = "\n\n" + ai.RejectedCount + " texts kept their previous text because a tag or placeholder\n" +
+                        "broke twice; the list is in aet_translate_refused.txt.";
+                }
+                catch (Exception ex)
+                {
+                    refusalNote = "\n\n" + ai.RejectedCount + " texts were refused (broken tags/placeholders):\n" + report + ex.Message;
+                }
+            }
+            if ((lastRejected == null ? 0 : lastRejected.Count) > 0)
+                refusalNote += "\n\n" + lastRejected.Count + " saved texts were left out for the same reason\n" +
+                    String.Join("\n", lastRejected.Take(8).ToArray());
+
             if (outcome == "stopped")
             {
                 SetStatus("Stopped. " + saveLine.Replace("\n", " "));
@@ -215,8 +239,9 @@ namespace APKEasyTool
             string summary = outcome == "done"
                 ? "Done: " + done + " of " + items.Count + " texts translated.\n" + saveLine +
                   (items.Count - done > 0 ? "\n" + (items.Count - done) + " could not be translated; press Auto-translate again to retry them." : "") +
+                  refusalNote +
                   (saved ? "\n\nCheck the result, then press Compile in the main window." : "")
-                : outcome + "\n\n" + saveLine + (saved ? " Press Auto-translate again to continue." : "");
+                : outcome + "\n\n" + saveLine + refusalNote + (saved ? " Press Auto-translate again to continue." : "");
             SetStatus("");
             MessageBox.Show(this, summary, Program.Name, MessageBoxButtons.OK, saved ? MessageBoxIcon.Information : MessageBoxIcon.Error);
         }

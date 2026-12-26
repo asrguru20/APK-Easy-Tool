@@ -358,10 +358,18 @@
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Utils\AdRemover.cs" />
+    <Compile Include="Utils\ProjectTransfer.cs" />
+    <Compile Include="Utils\AbiTools.cs" />
+    <Compile Include="Utils\AbiSplit.cs" />
+    <Compile Include="Forms\TranslateForm.Transfer.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Forms\TranslateForm.Extra.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Utils\AiTranslator.cs" />
+    <Compile Include="Utils\StringShape.cs" />
+    <Compile Include="Utils\TranslateTargets.cs" />
     <Compile Include="Utils\AppEditTools.cs" />
     <Compile Include="Forms\TranslateForm.cs">
       <SubType>Form</SubType>

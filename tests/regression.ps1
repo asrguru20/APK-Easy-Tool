@@ -6,6 +6,8 @@ $root = Split-Path -Parent $PSScriptRoot
 $src = Join-Path $root 'APKEasyTool\Utils'
 Add-Type -Path "$src\ExternalTexts.cs", "$src\FontTools.cs", "$src\KeystorePassword.cs" `
     -ReferencedAssemblies System.Core, System.Web.Extensions, System.Security, System.Drawing
+Add-Type -Path "$src\StringShape.cs", "$src\TranslateTargets.cs", "$src\AiTranslator.cs" `
+    -ReferencedAssemblies System.Core, System.Xml, System.Web.Extensions, System.Security, System.Net.Http
 
 $script:failures = 0
 function Check($name, $condition) {
@@ -164,6 +166,136 @@ $again = [APKEasyTool.AdRemover]::Detect($p) | Where-Object { $_.RemoteKeys -ne 
 Check 'own ads: still listed and shown as disabled' ($again -and $again.Disabled -and $again.RemoteKeys.Contains('home_screen_ads'))
 [APKEasyTool.AdRemover]::Restore($p) | Out-Null
 Check 'own ads: restore brings the key back' ([IO.File]::ReadAllText("$app\Main.smali") -eq $act)
+
+# ---------- Tags and placeholders are protected from the translator (Rosetta Stone 8.3.0 samples) ----------
+# The gate the auto-translator uses, so a model that drops a tag or %s cannot write a broken string.
+$goal = 'Choose <annotation font="dynamic">Your Goal</annotation>'
+$goalP = [APKEasyTool.StringShape]::Protect($goal)
+Check 'shape: tag becomes one marker, attributes stay out of the text' ($goalP.Masked -eq 'Choose [[0]]Your Goal[[1]]')
+Check 'shape: two tokens for the two halves of the tag' ($goalP.Tokens.Count -eq 2 -and $goalP.Tokens[0] -eq '<annotation font="dynamic">')
+
+$restored = ''
+$why = ''
+$ok = [APKEasyTool.StringShape]::TryRestore('هدف [[0]]خود را انتخاب کنید[[1]]', $goalP.Tokens, [ref]$restored, [ref]$why)
+Check 'shape: markers are put back as the original tags' ($ok -and $restored -eq 'هدف <annotation font="dynamic">خود را انتخاب کنید</annotation>')
+Check 'shape: a kept tag is accepted' ([APKEasyTool.StringShape]::Validate($goal, $restored, [ref]$why))
+
+$ok = [APKEasyTool.StringShape]::TryRestore('هدف [[0]]خود را انتخاب کنید', $goalP.Tokens, [ref]$restored, [ref]$why)
+Check 'shape: a dropped </annotation> marker is refused' ((-not $ok) -and $why.Contains('lost tag'))
+$ok = [APKEasyTool.StringShape]::TryRestore('هدف [[0]]خود[[0]] را انتخاب کنید[[1]]', $goalP.Tokens, [ref]$restored, [ref]$why)
+Check 'shape: a doubled marker is refused' ((-not $ok) -and $why.Contains('doubled'))
+Check 'shape: translation with the tag removed is refused' (-not [APKEasyTool.StringShape]::Validate($goal, 'انتخاب هدف', [ref]$why))
+Check 'shape: tag with a changed attribute is refused' (-not [APKEasyTool.StringShape]::Validate($goal, '<annotation>انتخاب هدف</annotation>', [ref]$why))
+
+# _choose_your_goal / _launch_learn_languages_heading must keep their annotation.
+$accepted = ''
+$why = ''
+$heading = 'Learn <annotation font="dynamic">Languages</annotation>'
+$headingP = [APKEasyTool.StringShape]::Protect($heading)
+Check 'rosetta: _launch_learn_languages_heading keeps its annotation' (`
+    [APKEasyTool.AiTranslator]::Accept($heading, 'یادگیری [[0]]زبان‌ها[[1]]', $headingP.Tokens, [ref]$accepted, [ref]$why) -and $accepted.Contains('<annotation'))
+Check 'rosetta: _launch_learn_languages_heading with the tag dropped is refused' (`
+    -not [APKEasyTool.AiTranslator]::Accept($heading, 'یادگیری زبان‌ها', $headingP.Tokens, [ref]$accepted, [ref]$why))
+
+# purchase_terms_privacy has two annotations; both must stay.
+$terms = 'Read our <annotation color="dynamic" font="dynamic">terms of use</annotation> and <annotation color="dynamic" font="dynamic">privacy policy</annotation> for more information.'
+$termsP = [APKEasyTool.StringShape]::Protect($terms)
+$termsFa = 'برای اطلاعات بیشتر [[0]]شرایط استفاده[[1]] و [[2]]سیاست حریم خصوصی[[3]] را بخوانید.'
+Check 'rosetta: purchase_terms_privacy keeps both annotations' (`
+    [APKEasyTool.AiTranslator]::Accept($terms, $termsFa, $termsP.Tokens, [ref]$accepted, [ref]$why) -and ([regex]::Matches($accepted, '<annotation')).Count -eq 2)
+Check 'rosetta: purchase_terms_privacy with one annotation lost is refused' (`
+    -not [APKEasyTool.AiTranslator]::Accept($terms, 'برای اطلاعات بیشتر [[0]]شرایط استفاده[[1]] و سیاست حریم خصوصی را بخوانید.', $termsP.Tokens, [ref]$accepted, [ref]$why))
+
+# _training_plan_day_num_of_total has nested annotations and %s (progress bar "Day 3/5").
+$day = '<annotation font="dynamic">Day <annotation param="string">%s</annotation></annotation>/5'
+$dayP = [APKEasyTool.StringShape]::Protect($day)
+Check 'rosetta: _training_plan_day_num_of_total protects 4 tags and %s' ($dayP.Tokens.Count -eq 5 -and $dayP.Masked -eq '[[0]]Day [[1]][[2]][[3]][[4]]/5')
+Check 'rosetta: nested annotation and %s kept is accepted' (`
+    [APKEasyTool.AiTranslator]::Accept($day, '[[0]]روز [[1]][[2]][[3]][[4]]/5', $dayP.Tokens, [ref]$accepted, [ref]$why) -and $accepted.Contains('%s'))
+Check 'rosetta: dropping %s is refused' (`
+    -not [APKEasyTool.AiTranslator]::Accept($day, '[[0]]روز [[1]][[3]][[4]]/5', $dayP.Tokens, [ref]$accepted, [ref]$why))
+Check 'rosetta: an invented marker is refused' (`
+    -not [APKEasyTool.AiTranslator]::Accept($day, '[[0]]روز [[1]][[2]][[3]][[4]]/5 [[9]]', $dayP.Tokens, [ref]$accepted, [ref]$why))
+Check 'rosetta: %s changed to %d is refused' (`
+    -not [APKEasyTool.AiTranslator]::Accept($day, '[[0]]روز [[1]]%d[[3]][[4]]/5', $dayP.Tokens, [ref]$accepted, [ref]$why))
+
+# Text that worked before must keep working: plain text, plain placeholders, escaped literal markup.
+$plainP = [APKEasyTool.StringShape]::Protect('Start learning')
+Check 'simple: plain text is accepted' ([APKEasyTool.AiTranslator]::Accept('Start learning', 'شروع یادگیری', $plainP.Tokens, [ref]$accepted, [ref]$why))
+$phSrc = 'Hello %s, you have %d lessons'
+$phP = [APKEasyTool.StringShape]::Protect($phSrc)
+Check 'simple: %s and %d become markers' ($phP.Masked -eq 'Hello [[0]], you have [[1]] lessons')
+Check 'simple: %s and %d kept is accepted' ([APKEasyTool.AiTranslator]::Accept($phSrc, 'سلام [[0]]، شما [[1]] درس دارید', $phP.Tokens, [ref]$accepted, [ref]$why))
+Check 'simple: a placeholder dropped is refused' (-not [APKEasyTool.AiTranslator]::Accept($phSrc, 'سلام، شما درس دارید', $phP.Tokens, [ref]$accepted, [ref]$why))
+Check 'simple: a reordered placeholder is refused' (-not [APKEasyTool.AiTranslator]::Accept($phSrc, 'سلام [[1]]، شما [[0]] درس دارید', $phP.Tokens, [ref]$accepted, [ref]$why))
+$litP = [APKEasyTool.StringShape]::Protect('<b>Hello</b> friend')
+Check 'simple: escaped literal markup stays literal' (`
+    [APKEasyTool.AiTranslator]::Accept('<b>Hello</b> friend', '[[0]]سلام[[1]] دوست', $litP.Tokens, [ref]$accepted, [ref]$why) -and $accepted -eq '<b>سلام</b> دوست')
+$escSrc = "Don\'t\nstop"
+$escP = [APKEasyTool.StringShape]::Protect($escSrc)
+Check 'simple: apostrophe and \n are protected as markers' ($escP.Masked -eq 'Don[[0]]t[[1]]stop')
+Check 'simple: escape sequences survive translation' (`
+    [APKEasyTool.AiTranslator]::Accept($escSrc, 'نگران[[0]]نباش[[1]]', $escP.Tokens, [ref]$accepted, [ref]$why) -and $accepted -eq 'نگران\''نباش\n')
+
+# ---------- Where the translation is written (both language modes) ----------
+Check 'mode: add a language writes res/values-fa/strings.xml' (`
+    ([APKEasyTool.TranslateTargets]::StringsFile('C:\apk', 'fa') -eq 'C:\apk\res\values-fa\strings.xml'))
+Check 'mode: add a language does not write res/values' (-not [APKEasyTool.TranslateTargets]::WritesDefault($false, $false, $false))
+Check 'mode: Persian only writes res/values too' ([APKEasyTool.TranslateTargets]::WritesDefault($true, $false, $false))
+Check 'mode: original kept in res/values under a backup is restored on the next save' ([APKEasyTool.TranslateTargets]::WritesDefault($false, $false, $true))
+
+# ---------- Bring the translation of an old version over to a new one ----------
+Add-Type -Path "$src\ProjectTransfer.cs" -ReferencedAssemblies System.Core
+function Map($h) { $d = Dict; foreach ($k in $h.Keys) { $d[$k] = $h[$k] }; return ,$d }
+$same = [Func[string, string, bool]] { param($a, $b) ($a -match '%s') -eq ($b -match '%s') }
+$oldO = Map @{ hello = 'Hello'; bye = 'Good bye'; old_name = 'Start lesson'; edited = 'Pay now'; o1 = 'Open'; o2 = 'Open'; 'plurals:d:one' = 'day'; 'plurals:d:other' = 'days' }
+$oldT = Map @{ hello = 'سلام'; bye = 'خداحافظ'; old_name = 'شروع درس'; edited = 'پرداخت'; o1 = 'باز کردن'; o2 = 'باز'; 'plurals:d:one' = 'روز' }
+$newO = Map @{ hello = 'Hello'; bye = 'Good  bye '; new_name = 'Start lesson'; edited = 'Subscribe now'; o3 = 'Open'; fresh = 'Brand new'; day = 'day'; own = 'Own text' }
+$newT = Map @{ bye = 'بدرود'; own = 'متن خود برنامه' }
+$m = [APKEasyTool.ProjectTransfer]::Match($oldO, $oldT, $newO, $newT, $false, $same)
+Check 'transfer: same name and text' ($m.Values['hello'] -eq 'سلام')
+Check 'transfer: renamed text found by its original' ($m.Values['new_name'] -eq 'شروع درس' -and $m.SameText -eq 1)
+Check 'transfer: text the app changed is left for translation' (-not $m.Values.ContainsKey('edited') -and $m.Changed -eq 1)
+Check 'transfer: ambiguous text is not guessed' (-not $m.Values.ContainsKey('o3'))
+Check 'transfer: plural item is not used for a plain text' (-not $m.Values.ContainsKey('day'))
+Check 'transfer: different translation in the new version is reported' ($m.Replaces.Count -eq 1 -and $m.Replaces.Contains('bye'))
+Check 'transfer: the app''s own translation of other texts stays' (-not $m.Values.ContainsKey('own'))
+# Default texts replaced by the translation, original texts lost (no backup file).
+$repO = Map @{ a = 'سلام'; b = 'خداحافظ'; c = 'سلام %s'; d = 'OK' }
+$repT = Map @{ a = 'سلام'; c = 'سلام %s' }
+Check 'transfer: replaced originals are recognised' ([APKEasyTool.ProjectTransfer]::OriginalsWereReplaced($repO, $repT, $true))
+Check 'transfer: normal originals are not' (-not [APKEasyTool.ProjectTransfer]::OriginalsWereReplaced($oldO, $oldT, $true))
+[APKEasyTool.ProjectTransfer]::AddTranslatedDefaults($repO, $repT)
+$m = [APKEasyTool.ProjectTransfer]::Match($repO, $repT, (Map @{ a = 'Hello'; b = 'Bye'; c = 'Hello'; d = 'OK' }), (Dict), $true, $same)
+Check 'transfer: then matched by name, also texts only in res/values' ($m.Values['a'] -eq 'سلام' -and $m.Values['b'] -eq 'خداحافظ')
+Check 'transfer: but not when the placeholders differ' (-not $m.Values.ContainsKey('c'))
+Check 'shape: quotes may differ, they are escaped on every save' ([APKEasyTool.StringShape]::Validate("Don't stop", "Don\'t stop", [ref]$why) -and [APKEasyTool.StringShape]::Validate("Don\'t stop", 'نایست', [ref]$why))
+
+# ---------- Store APKs: binary manifest and android:exported ----------
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+Add-Type -Path "$src\AbiTools.cs" -ReferencedAssemblies System.Core, System.IO.Compression, System.IO.Compression.FileSystem
+$p = NewProject
+[IO.File]::WriteAllText("$p\AndroidManifest.xml", '<?xml version="1.0" encoding="utf-8"?><manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example.app" android:versionCode="41" android:versionName="1.0"><uses-sdk android:minSdkVersion="21" android:targetSdkVersion="30"/><application>' +
+    '<activity android:name="a.Plain"/><activity android:name="a.Main"><intent-filter><action android:name="android.intent.action.MAIN"/></intent-filter></activity>' +
+    '<service android:name="a.Closed" android:exported="false"><intent-filter><action android:name="x"/></intent-filter></service></application></manifest>', $utf8)
+# aapt2 needs the Android framework to know the attributes; Apktool ships one.
+$jar = [IO.Compression.ZipFile]::OpenRead((Get-ChildItem $root -Recurse -Filter 'apktool_3*.jar' | Select-Object -First 1).FullName)
+[IO.Compression.ZipFileExtensions]::ExtractToFile(($jar.Entries | Where-Object { $_.FullName -like '*android-framework.jar' } | Select-Object -First 1), "$p\framework.jar")
+$jar.Dispose()
+function BinaryManifest {
+    $apk = Join-Path $p ([Guid]::NewGuid().ToString('N') + '.apk')
+    & (Join-Path $root 'Resources\Resources\aapt2.exe') link -I "$p\framework.jar" --manifest "$p\AndroidManifest.xml" -o $apk | Out-Null
+    return ,[APKEasyTool.AbiTools]::ReadManifest($apk)
+}
+$bin = BinaryManifest
+$info = [APKEasyTool.AbiTools]::Parse($bin)
+Check 'store: version code and SDKs read' ($info.VersionCode -eq 41 -and $info.MinSdk -eq 21 -and $info.TargetSdk -eq 30)
+Check 'store: missing android:exported blocks a higher target' ($info.UnexportedFilters -eq 1 -and -not [APKEasyTool.AbiTools]::CanRaiseTarget($info))
+$patched = [APKEasyTool.AbiTools]::Parse([APKEasyTool.AbiTools]::Patch($bin, 42, 34))
+Check 'store: version code and target written, rest unchanged' ($patched.VersionCode -eq 42 -and $patched.TargetSdk -eq 34 -and $patched.MinSdk -eq 21)
+Check 'store: android:exported added only where it is missing' ([APKEasyTool.AbiTools]::AddMissingExported($p) -eq 1 -and [APKEasyTool.AbiTools]::AddMissingExported($p) -eq 0)
+$info = [APKEasyTool.AbiTools]::Parse((BinaryManifest))
+Check 'store: then the target can be raised' ([APKEasyTool.AbiTools]::CanRaiseTarget($info))
 
 if ($script:failures -gt 0) { Write-Host "$script:failures test(s) failed" -ForegroundColor Red; exit 1 }
 Write-Host 'All regression tests passed'

@@ -82,7 +82,7 @@ namespace APKEasyTool
     public class AiProgress
     {
         public Dictionary<string, string> Translated;
-        public int Done, Total, Failed;
+        public int Done, Total, Failed, Rejected;
         public string Status;
     }
 
@@ -104,6 +104,37 @@ namespace APKEasyTool
 
         /// <summary>Optional per-app translation guide (brand names, glossary, tone) added to the prompt.</summary>
         public string Guide;
+
+        // key -> why the translation was thrown away (tags/placeholders broken twice).
+        readonly Dictionary<string, string> rejected = new Dictionary<string, string>();
+
+        public int RejectedCount
+        {
+            get { lock (rejected) return rejected.Count; }
+        }
+
+        /// <summary>Keys that were not used, with the reason, as a report the user can read.</summary>
+        public string RejectedReport()
+        {
+            lock (rejected)
+            {
+                if (rejected.Count == 0)
+                    return "";
+                var sb = new StringBuilder();
+                sb.AppendLine("Texts whose translation was refused because its tags or placeholders no longer matched the original");
+                sb.AppendLine("(the previous text was kept, so nothing was lost):");
+                sb.AppendLine();
+                foreach (var kv in rejected.OrderBy(q => q.Key, StringComparer.Ordinal))
+                    sb.AppendLine(kv.Key + ": " + kv.Value);
+                return sb.ToString();
+            }
+        }
+
+        void Reject(string key, string reason)
+        {
+            lock (rejected)
+                rejected[key] = reason;
+        }
 
         public AiTranslator(AiSettings settings)
         {
@@ -162,21 +193,34 @@ namespace APKEasyTool
             return result;
         }
 
-        static void Report(IProgress<AiProgress> progress, Dictionary<string, string> got, int done, int total, int failed, string status)
+        void Report(IProgress<AiProgress> progress, Dictionary<string, string> got, int done, int total, int failed, string status)
         {
             if (progress != null)
-                progress.Report(new AiProgress { Translated = got, Done = done, Total = total, Failed = failed, Status = status });
+                progress.Report(new AiProgress
+                {
+                    Translated = got, Done = done, Total = total, Failed = failed,
+                    Rejected = RejectedCount, Status = status
+                });
         }
 
         // Translates one batch; items that come back missing or invalid are retried in smaller batches.
+        // Tags and placeholders travel as [[n]] markers, so the model never sees them as text it could edit.
         async Task<Dictionary<string, string>> RunBatch(List<KeyValuePair<string, string>> batch, string lang, CancellationToken ct, int depth)
         {
             var output = new Dictionary<string, string>();
             Dictionary<string, string> answer = null;
             bool tooLarge = false;
+            var protectedTexts = new Dictionary<string, ProtectedText>();
+            var maskedBatch = new List<KeyValuePair<string, string>>();
+            foreach (var item in batch)
+            {
+                var p = StringShape.Protect(item.Value);
+                protectedTexts[item.Key] = p;
+                maskedBatch.Add(new KeyValuePair<string, string>(item.Key, p.Masked));
+            }
             try
             {
-                answer = await Request(batch, lang, ct);
+                answer = await Request(maskedBatch, lang, ct);
             }
             catch (AiTooLargeException)
             {
@@ -194,21 +238,37 @@ namespace APKEasyTool
             }
 
             var retry = new List<KeyValuePair<string, string>>();
+            var reasons = new Dictionary<string, string>();
             foreach (var item in batch)
             {
                 string tr;
-                if (answer.TryGetValue(item.Key, out tr) && !String.IsNullOrWhiteSpace(tr) && SamePlaceholders(item.Value, tr))
-                    output[item.Key] = tr;
-                else
+                string restored, why;
+                if (!answer.TryGetValue(item.Key, out tr) || String.IsNullOrWhiteSpace(tr))
+                {
+                    reasons[item.Key] = "no translation was returned";
                     retry.Add(item);
+                    continue;
+                }
+                // The model may only move the markers, never drop, double or invent one.
+                if (!Accept(item.Value, tr, protectedTexts[item.Key].Tokens, out restored, out why))
+                {
+                    reasons[item.Key] = why;
+                    retry.Add(item);
+                    continue;
+                }
+                output[item.Key] = restored;
             }
-            if (retry.Count > 0 && depth < 2)
+            // One more try for both kinds of failure; after that the previous text stays and the key is reported.
+            if (retry.Count > 0 && depth < 1)
             {
                 int size = Math.Max(1, Math.Min(retry.Count, settings.BatchSize / 4));
                 foreach (var part in Chunk(retry, size))
                     foreach (var kv in await RunBatch(part, lang, ct, depth + 1))
                         output[kv.Key] = kv.Value;
             }
+            foreach (var item in retry)
+                if (!output.ContainsKey(item.Key))
+                    Reject(item.Key, reasons.ContainsKey(item.Key) ? reasons[item.Key] : "translation refused");
             return output;
         }
 
@@ -222,6 +282,8 @@ namespace APKEasyTool
             string system =
                 "You translate Android app UI strings. Translate every value into the language with code \"" + lang + "\". " +
                 "Return ONLY a JSON object with exactly the same keys and the translated values. " +
+                "Some texts contain markers like [[0]], [[1]]: each stands for a tag or a placeholder of the Android string. " +
+                "Keep every marker exactly once, in the same place in the sentence, and do not translate or change it. " +
                 "Keep placeholders like %s %d %1$s %2$d, escape sequences like \\n \\' \\\", HTML tags and URLs exactly as they are. " +
                 "Keep brand and product names untranslated. Keep it short and natural for an app interface. " +
                 "If a value is already in the target language, return it unchanged." +
@@ -380,6 +442,18 @@ namespace APKEasyTool
         {
             Func<string, string> key = s => String.Join(",", FormatSpec.Matches(s ?? "").Cast<Match>().Select(m => m.Value).OrderBy(x => x, StringComparer.Ordinal));
             return key(a) == key(b);
+        }
+
+        /// <summary>
+        /// The gate every model answer has to pass: markers put back, then tags/placeholders compared with
+        /// the source. Kept public so the regression tests can feed it a deliberately broken answer.
+        /// </summary>
+        public static bool Accept(string source, string maskedAnswer, IList<string> tokens, out string restored, out string reason)
+        {
+            restored = null;
+            if (!StringShape.TryRestore(maskedAnswer, tokens, out restored, out reason))
+                return false;
+            return StringShape.Validate(source, restored, out reason);
         }
 
         static IEnumerable<List<T>> Chunk<T>(List<T> list, int size)

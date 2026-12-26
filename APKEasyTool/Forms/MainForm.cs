@@ -289,22 +289,70 @@ namespace APKEasyTool
             splitBtn = new Button
             {
                 Name = "splitBtn",
-                Text = "Split APK (.apks/.xapk) ...",
+                Text = "Split APK / store APKs ...",
                 Font = openZipApk.Font,
                 Location = new Point(rebuildApiLvl.Left, label96.Top),
                 Size = translateBtn.Size,
                 UseVisualStyleBackColor = true
             };
-            toolTip1.SetToolTip(splitBtn, "Merge an .apks/.xapk/.apkm bundle into one APK, or install it on the phone.\nTip: dropping or browsing a bundle merges it automatically before Decompile.");
+            toolTip1.SetToolTip(splitBtn, "Merge an .apks/.xapk/.apkm bundle into one APK, or install it on the phone.\nTip: dropping or browsing a bundle merges it automatically before Decompile.\n\nOr make a smaller APK for each processor type (arm64-v8a, armeabi-v7a).");
             var menu = new ContextMenuStrip();
             menu.Items.Add("Merge into one installable APK...", null, (s, e) => PickSplit(f => SplitApk.MergeToInstallable(this, f)));
             menu.Items.Add("Install on phone (all parts + OBB data)...", null, (s, e) => PickSplit(f => SplitApk.Install(this, f)));
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("Compile, then prepare for Cafe Bazaar / Myket (one smaller APK per processor)...", null, (s, e) => CompilePerProcessor());
+            menu.Items.Add("Prepare a finished APK for Cafe Bazaar / Myket...", null, (s, e) => PickForProcessors());
             splitBtn.Click += (sender, e) => menu.Show(splitBtn, new Point(0, splitBtn.Height));
             tabMain.Controls.Add(splitBtn);
             splitBtn.BringToFront();
         }
 
         Button splitBtn;
+
+        string CompiledApk
+        {
+            get { return Directory.Exists(pathOfCom.Text) && comNameTextBox.Text != "" ? Path.Combine(pathOfCom.Text, comNameTextBox.Text + ".apk") : ""; }
+        }
+
+        async void CompilePerProcessor()
+        {
+            DateTime started = DateTime.UtcNow;
+            string project = decApkBtn.Enabled ? Path.Combine(pathOfDec.Text, decNameTextBox.Text) : pathOfApk.Text;
+            try
+            {
+                int added = File.Exists(Path.Combine(project, "AndroidManifest.xml")) ? AbiTools.AddMissingExported(project) : 0;
+                if (added > 0)
+                    LogOutput("AndroidManifest.xml: android:exported=\"true\" added to " + added + " components (needed for target SDK 31 and up).", Type.Info);
+            }
+            catch (Exception ex)
+            {
+                LogOutput("Could not check android:exported: " + ex.Message, Type.Warning);
+            }
+            tabMainInstance.lastCompile = null;
+            tabMainInstance.comApkBtn_Click(this, EventArgs.Empty);
+            if (tabMainInstance.lastCompile == null)
+                return; // a message already said what is missing
+            await tabMainInstance.lastCompile;
+            // A failed compile leaves no file or the previous one: don't split that.
+            string apk = CompiledApk;
+            if (File.Exists(apk) && File.GetLastWriteTimeUtc(apk) >= started.AddSeconds(-2))
+                await AbiSplit.Run(this, apk);
+        }
+
+        async void PickForProcessors()
+        {
+            string compiled = CompiledApk;
+            using (OpenFileDialog ofd = new OpenFileDialog { Filter = "APK (*.apk)|*.apk" })
+            {
+                if (File.Exists(compiled))
+                {
+                    ofd.InitialDirectory = Path.GetDirectoryName(compiled);
+                    ofd.FileName = Path.GetFileName(compiled);
+                }
+                if (ofd.ShowDialog(this) == DialogResult.OK)
+                    await AbiSplit.Run(this, ofd.FileName);
+            }
+        }
 
         void PickSplit(Func<string, System.Threading.Tasks.Task> action)
         {

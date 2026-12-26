@@ -1,3 +1,11 @@
+v1.77 (2026-12-26)
+- Edit app: "Bring from old version" puts the translation, app name, icon and package name of an already edited old version into a new version of the app. Only new or changed texts are left for Auto-translate; works also when the old folder no longer has its original texts
+- Split APK / store APKs button: "Prepare for Cafe Bazaar / Myket" makes one smaller signed APK per processor (arm64-v8a, armeabi-v7a) with the version codes both stores require, raises a too low target SDK to 34 (Myket's minimum) and warns about the test signing key
+- Auto-translate: tags and placeholders are protected and checked, broken translations are refused and listed in aet_translate_refused.txt
+- Texts with an apostrophe or quote are no longer refused because of it
+
+-------------------------------------------------
+
 v1.76 (2026-12-06)
 - Long paths: apps with obfuscated code in a deep folder go past the 260-character Windows limit; the tool now turns on long path support and the font search reads such files (fixes "code files could not be read")
 

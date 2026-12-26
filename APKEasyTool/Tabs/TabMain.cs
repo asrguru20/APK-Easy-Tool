@@ -21,6 +21,7 @@ namespace APKEasyTool
         readonly string[] png = { "mipmap-hdpi-v4", "drawable-hdpi-v4", "mipmap-hdpi" };
         public static string fbdfolder = "", apkinfo = "";
         string launchableActivity;
+        internal System.Threading.Tasks.Task lastCompile; // the compile started last, so a follow-up step can wait for it
         public static LogOutputForm _logform;
 
         public TabMain(MainForm Main)
@@ -691,16 +692,16 @@ namespace APKEasyTool
             if (main.decApkBtn.Enabled == false)
             {
                 if (File.Exists(Path.Combine(main.pathOfApk.Text, "androidmanifest.xml")))
-                    _ = Apktool.Compile(main.pathOfApk.Text, Path.Combine(main.pathOfCom.Text, main.comNameTextBox.Text + ".apk"));
+                    lastCompile = Apktool.Compile(main.pathOfApk.Text, Path.Combine(main.pathOfCom.Text, main.comNameTextBox.Text + ".apk"));
                 else
-                    _ = Apktool.Compile(main.pathOfApk.Text, Path.Combine(main.pathOfCom.Text, main.comNameTextBox.Text + ".jar"));
+                    lastCompile = Apktool.Compile(main.pathOfApk.Text, Path.Combine(main.pathOfCom.Text, main.comNameTextBox.Text + ".jar"));
             }
             else
             {
                 if (File.Exists(Path.Combine(main.pathOfApk.Text, "androidmanifest.xml")) || Path.GetExtension(main.pathOfApk.Text) == ".apk")
-                    _ = Apktool.Compile(Path.Combine(main.pathOfDec.Text, main.decNameTextBox.Text), Path.Combine(main.pathOfCom.Text, main.comNameTextBox.Text + ".apk"));
+                    lastCompile = Apktool.Compile(Path.Combine(main.pathOfDec.Text, main.decNameTextBox.Text), Path.Combine(main.pathOfCom.Text, main.comNameTextBox.Text + ".apk"));
                 else
-                    _ = Apktool.Compile(Path.Combine(main.pathOfDec.Text, main.decNameTextBox.Text), Path.Combine(main.pathOfCom.Text, main.comNameTextBox.Text + ".jar"));
+                    lastCompile = Apktool.Compile(Path.Combine(main.pathOfDec.Text, main.decNameTextBox.Text), Path.Combine(main.pathOfCom.Text, main.comNameTextBox.Text + ".jar"));
             }
         }
 
