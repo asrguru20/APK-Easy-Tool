@@ -300,10 +300,16 @@ namespace APKEasyTool
             menu.Items.Add("Merge into one installable APK...", null, (s, e) => PickSplit(f => SplitApk.MergeToInstallable(this, f)));
             menu.Items.Add("Install on phone (all parts + OBB data)...", null, (s, e) => PickSplit(f => SplitApk.Install(this, f)));
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("Compile, then prepare for Cafe Bazaar / Myket (one smaller APK per processor)...", null, (s, e) => CompilePerProcessor());
-            menu.Items.Add("Prepare a finished APK for Cafe Bazaar / Myket...", null, (s, e) => PickForProcessors());
+            menu.Items.Add("Compile, then prepare for Cafe Bazaar / Myket (check, one smaller APK per processor)...", null, (s, e) => CompilePerProcessor());
+            menu.Items.Add("Check and prepare a finished APK for Cafe Bazaar / Myket...", null, (s, e) => PickForProcessors());
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Find out why the app crashes on the phone...", null, (s, e) => FindCrash());
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("My signing keys and their backup...", null, (s, e) =>
+            {
+                using (var f = new KeysForm(this))
+                    f.ShowDialog(this);
+            });
             splitBtn.Click += (sender, e) => menu.Show(splitBtn, new Point(0, splitBtn.Height));
             tabMain.Controls.Add(splitBtn);
             splitBtn.BringToFront();

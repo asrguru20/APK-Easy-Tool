@@ -4,8 +4,8 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $src = Join-Path $root 'APKEasyTool\Utils'
-Add-Type -Path "$src\ExternalTexts.cs", "$src\FontTools.cs", "$src\KeystorePassword.cs" `
-    -ReferencedAssemblies System.Core, System.Web.Extensions, System.Security, System.Drawing
+Add-Type -Path "$src\ExternalTexts.cs", "$src\FontTools.cs", "$src\KeystorePassword.cs", "$src\KeyVault.cs" `
+    -ReferencedAssemblies System.Core, System.Web.Extensions, System.Security, System.Drawing, System.Xml, System.Xml.Linq, System.IO.Compression, System.IO.Compression.FileSystem
 Add-Type -Path "$src\StringShape.cs", "$src\TranslateTargets.cs", "$src\AiTranslator.cs", "$src\TranslationReview.cs" `
     -ReferencedAssemblies System.Core, System.Xml, System.Web.Extensions, System.Security, System.Net.Http
 
@@ -443,6 +443,45 @@ $text = (Now 'res\layout\a.xml').Replace('a > b', 'edited later'); [IO.File]::Wr
 [APKEasyTool.RtlLayout]::Undo($p)
 $same = $true; foreach ($f in $files.Keys) { if ((Now $f) -ne $files[$f].Replace('a > b', 'edited later')) { $same = $false; Write-Host "  differs: $f" } }
 Check 'rtl: undone exactly, later edits stay' ($same -and -not (Test-Path "$p\res\drawable-ldrtl-hdpi") -and -not [APKEasyTool.RtlLayout]::IsApplied($p))
+
+# ---------- Signing keys and their backup ----------
+$p = NewProject
+[IO.File]::WriteAllBytes("$p\mine.jks", [byte[]](1, 2, 3)); [IO.File]::WriteAllBytes("$p\other.jks", [byte[]](4, 5))
+$v = New-Object APKEasyTool.KeyVault "$p\Keys"
+Check 'keys: nothing to back up at first' (-not $v.NeedsBackup)
+$v.Add("$p\mine.jks", 'secret-1', 'My: key', 'aa') | Out-Null
+$v.Add("$p\other.jks", 'secret-2', 'My: key', 'bb') | Out-Null
+$v.Add("$p\mine.jks", 'secret-1', 'again', 'aa') | Out-Null
+Check 'keys: stored once, own file each' ($v.Keys.Count -eq 2 -and $v.Keys[0].File -ne $v.Keys[1].File -and $v.NeedsBackup)
+$listText = [IO.File]::ReadAllText("$p\Keys\keys.xml")
+$v = New-Object APKEasyTool.KeyVault "$p\Keys"
+Check 'keys: read back, password not readable in the file' ($v.Keys[0].Password -eq 'secret-1' -and $listText -notmatch 'secret')
+$v.Backup("$p\b.aetkeys", 'long password')
+$raw = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes("$p\b.aetkeys"))
+Check 'keys: backup is encrypted and noted' ($raw -notmatch 'secret|keys\.xml' -and -not $v.NeedsBackup)
+$w = New-Object APKEasyTool.KeyVault "$p\New"
+$wrong = $false; try { $w.Restore("$p\b.aetkeys", 'wrong') | Out-Null } catch { $wrong = $true }
+Check 'keys: wrong password refused, nothing written' ($wrong -and $w.Keys.Count -eq 0 -and -not (Test-Path "$p\New"))
+$n = $w.Restore("$p\b.aetkeys", 'long password'); $again = $w.Restore("$p\b.aetkeys", 'long password')
+Check 'keys: all restored once' ($n -eq 2 -and $again -eq 0 -and $w.Keys[1].Password -eq 'secret-2' -and [IO.File]::ReadAllBytes($w.PathOf($w.Keys[1])).Length -eq 2)
+$b = [IO.File]::ReadAllBytes("$p\b.aetkeys"); $b[60] = $b[60] -bxor 1; [IO.File]::WriteAllBytes("$p\b.aetkeys", $b)
+$bad = $false; try { $w.Restore("$p\b.aetkeys", 'long password') | Out-Null } catch { $bad = $true }
+Check 'keys: changed backup refused' $bad
+Add-Type -Path "$src\KeyTool.cs" -ReferencedAssemblies System.Core
+$fp = (1..32 | ForEach-Object { 'AB' }) -join ':'
+Check 'keys: keytool output read' ([APKEasyTool.KeyTool]::Read("Entry type: PrivateKeyEntry`n SHA1: x`n`t SHA256: $fp", 0).Sha256 -eq ('ab' * 32) -and [APKEasyTool.KeyTool]::Read('Entry type: trustedCertEntry', 0).Error -ne '' -and [APKEasyTool.KeyTool]::Read('keystore password was incorrect', 1).Error -match 'wrong')
+
+# ---------- Store check ----------
+Add-Type -Path "$src\StoreCheck.cs" -ReferencedAssemblies System.Core, System.Xml, System.Xml.Linq, System.IO.Compression, System.IO.Compression.FileSystem
+$none = [string[]]@()
+$i = [APKEasyTool.StoreCheck]::Analyze("package: name='a.b'`nuses-permission: name='android.permission.READ_SMS'`nuses-permission: name='android.permission.CAMERA'`nuses-permission: name='com.android.vending.BILLING'`napplication-debuggable`n", $none)
+Check 'store: permissions, Google payment and test build found' (@($i | Where-Object { $_.Serious }).Count -eq 3 -and $i[0].Text -match 'READ_SMS' -and @($i | Where-Object { $_.Text -match 'CAMERA' -and -not $_.Serious }).Count -eq 1)
+Check 'store: plain app has no remarks' ([APKEasyTool.StoreCheck]::Analyze("uses-permission: name='android.permission.INTERNET'`n", $none).Count -eq 0)
+$z = [IO.Compression.ZipFile]::Open("$p\a.apk", 'Create'); $sw = New-Object IO.StreamWriter $z.CreateEntry('classes2.dex').Open(); $sw.Write('xx https://api.zarinpal.com/pg xx'); $sw.Dispose(); $z.Dispose()
+Check 'store: gateway found in the code' (([APKEasyTool.StoreCheck]::FindGateways("$p\a.apk") -join ',') -eq 'Zarinpal')
+[APKEasyTool.StoreCheck]::Remember("$p\h\s.xml", 'a.b', 7, 'cc'); [APKEasyTool.StoreCheck]::Remember("$p\h\s.xml", 'a.b', 9, 'dd')
+$l = [APKEasyTool.StoreCheck]::Last("$p\h\s.xml", 'a.b')
+Check 'store: last version remembered' ($l.VersionCode -eq 9 -and $l.Sha256 -eq 'dd' -and [APKEasyTool.StoreCheck]::Last("$p\h\s.xml", 'c.d') -eq $null)
 
 if ($script:failures -gt 0) { Write-Host "$script:failures test(s) failed" -ForegroundColor Red; exit 1 }
 Write-Host 'All regression tests passed'

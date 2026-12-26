@@ -357,6 +357,9 @@
     <Compile Include="Forms\TranslateForm.Arrays.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="Forms\KeysForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Forms\TranslateForm.Review.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -397,6 +400,9 @@
       <DependentUpon>UpdateForm.cs</DependentUpon>
     </Compile>
     <Compile Include="Utils\TaskBarUtils.cs" />
+    <Compile Include="Utils\KeyTool.cs" />
+    <Compile Include="Utils\KeyVault.cs" />
+    <Compile Include="Utils\StoreCheck.cs" />
     <Compile Include="Utils\Phone.cs" />
     <Compile Include="Utils\PhoneTools.cs" />
     <Compile Include="Utils\RtlLayout.cs" />

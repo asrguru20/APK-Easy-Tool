@@ -11,3 +11,10 @@ Release/
 # NuGet packages are restored at build time
 packages/
 !Resources/**
+
+# Signing keys never belong in the repository
+Keys/
+*.jks
+*.keystore
+*.p12
+*.aetkeys

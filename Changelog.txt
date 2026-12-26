@@ -1,3 +1,10 @@
+v1.80 (2026-12-26)
+- "My signing keys" (Split APK, stores, phone button): keeps your keystores in one folder on this computer, never online. Add a key file or the one in use, create a new key, choose which one signs. "Back up" writes all keys and their passwords to one file, encrypted with a password you choose; "Restore" brings them back, also on another computer
+- Preparing for Cafe Bazaar / Myket first checks the APK for what the stores usually reject: sensitive permissions, payment that doesn't work there, test builds. It also shows what makes the APK big
+- The tool remembers the version code and key of each app made for the stores: the next one gets a higher number, and another key than last time is pointed out
+
+-------------------------------------------------
+
 v1.79 (2026-12-26)
 - Install: when the phone refuses an app, the reason is explained in plain words. If the same app with another key is in the way, it can be uninstalled and the install tried again (asks first). With several phones connected you choose one
 - Split APK, stores, phone button: "Find out why the app crashes on the phone" starts the app, waits for the crash and shows its cause, with a likely explanation and a copy button
