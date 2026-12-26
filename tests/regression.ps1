@@ -472,7 +472,7 @@ $fp = (1..32 | ForEach-Object { 'AB' }) -join ':'
 Check 'keys: keytool output read' ([APKEasyTool.KeyTool]::Read("Entry type: PrivateKeyEntry`n SHA1: x`n`t SHA256: $fp", 0).Sha256 -eq ('ab' * 32) -and [APKEasyTool.KeyTool]::Read('Entry type: trustedCertEntry', 0).Error -ne '' -and [APKEasyTool.KeyTool]::Read('keystore password was incorrect', 1).Error -match 'wrong')
 
 # ---------- Store check ----------
-Add-Type -Path "$src\StoreCheck.cs" -ReferencedAssemblies System.Core, System.Xml, System.Xml.Linq, System.IO.Compression, System.IO.Compression.FileSystem
+Add-Type -Path "$src\StoreCheck.cs", "$src\PaymentInfo.cs" -ReferencedAssemblies System.Core, System.Xml, System.Xml.Linq, System.IO.Compression, System.IO.Compression.FileSystem
 $none = [string[]]@()
 $i = [APKEasyTool.StoreCheck]::Analyze("package: name='a.b'`nuses-permission: name='android.permission.READ_SMS'`nuses-permission: name='android.permission.CAMERA'`nuses-permission: name='com.android.vending.BILLING'`napplication-debuggable`n", $none)
 Check 'store: permissions, Google payment and test build found' (@($i | Where-Object { $_.Serious }).Count -eq 3 -and $i[0].Text -match 'READ_SMS' -and @($i | Where-Object { $_.Text -match 'CAMERA' -and -not $_.Serious }).Count -eq 1)
@@ -482,6 +482,15 @@ Check 'store: gateway found in the code' (([APKEasyTool.StoreCheck]::FindGateway
 [APKEasyTool.StoreCheck]::Remember("$p\h\s.xml", 'a.b', 7, 'cc'); [APKEasyTool.StoreCheck]::Remember("$p\h\s.xml", 'a.b', 9, 'dd')
 $l = [APKEasyTool.StoreCheck]::Last("$p\h\s.xml", 'a.b')
 Check 'store: last version remembered' ($l.VersionCode -eq 9 -and $l.Sha256 -eq 'dd' -and [APKEasyTool.StoreCheck]::Last("$p\h\s.xml", 'c.d') -eq $null)
+
+# ---------- In-app payments (shown only) ----------
+$p = NewProject
+foreach ($d in 'smali\com\android\billingclient', 'smali_classes2\ir\myket\billingclient', 'smali_classes2\a') { New-Item -ItemType Directory -Path "$p\$d" | Out-Null }
+[IO.File]::WriteAllText("$p\AndroidManifest.xml", '<manifest><uses-permission android:name="ir.mservices.market.BILLING"/><application><activity android:exported="true" android:name="a.b.PaywallActivity"/><activity android:name="a.purchase.MainActivity"/></application></manifest>', $utf8)
+[IO.File]::WriteAllText("$p\smali_classes2\a\b.smali", 'const-string v0, "https://api.zarinpal.com/pg"', $utf8)
+$s = [APKEasyTool.PaymentInfo]::FindSystems($p)
+Check 'payments: working and left-over systems told apart' ($s.Count -eq 2 -and $s[0] -match '^Google Play - only its code' -and $s[1] -eq 'Myket')
+Check 'payments: screens and websites found' (([APKEasyTool.PaymentInfo]::FindScreens($p) -join ',') -eq 'a.b.PaywallActivity' -and ([APKEasyTool.PaymentInfo]::FindGateways($p) -join ',') -eq 'Zarinpal')
 
 if ($script:failures -gt 0) { Write-Host "$script:failures test(s) failed" -ForegroundColor Red; exit 1 }
 Write-Host 'All regression tests passed'

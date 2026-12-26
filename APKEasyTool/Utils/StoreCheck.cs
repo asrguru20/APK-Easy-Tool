@@ -94,6 +94,11 @@ namespace APKEasyTool
             issues.Add(new StoreIssue { Serious = serious, Text = text });
         }
 
+        public static List<string> GatewaysIn(string text)
+        {
+            return Gateways.Where(g => text.IndexOf(g[0], StringComparison.Ordinal) >= 0).Select(g => g[1]).Distinct().ToList();
+        }
+
         /// <summary>Payment gateways whose address is in the app's code or web files.</summary>
         public static List<string> FindGateways(string apk)
         {
@@ -107,9 +112,7 @@ namespace APKEasyTool
                     string text;
                     using (var r = new StreamReader(e.Open(), latin, false))
                         text = r.ReadToEnd();
-                    foreach (string[] g in Gateways)
-                        if (!found.Contains(g[1]) && text.IndexOf(g[0], StringComparison.Ordinal) >= 0)
-                            found.Add(g[1]);
+                    found.AddRange(GatewaysIn(text).Where(n => !found.Contains(n)));
                 }
             return found;
         }

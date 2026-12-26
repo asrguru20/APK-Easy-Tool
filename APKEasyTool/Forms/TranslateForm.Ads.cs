@@ -15,15 +15,16 @@ namespace APKEasyTool
         readonly Button adRemoveBtn = new Button();
         readonly Button adRestoreBtn = new Button();
         readonly Label adStatus = new Label();
+        readonly TextBox payBox = new TextBox();
 
         Control BuildAdsPage()
         {
-            var page = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5 };
+            var page = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7 };
             page.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             page.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             page.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            page.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            page.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            for (int i = 0; i < 4; i++)
+                page.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
             page.Controls.Add(Header("Remove ads"), 0, 0);
             page.Controls.Add(new Label
@@ -68,7 +69,53 @@ namespace APKEasyTool
                     "If something gets stuck, restore and uncheck that SDK. Banners the app loads itself through Firebase Remote Config are listed as \"App's own ads\"; other ads from the app's own server are not affected. " +
                     "Ads pay the developers: use this for your own use, not to republish other people's apps."
             }, 0, 4);
+
+            page.Controls.Add(Header("In-app payments (shown only, nothing is changed)"), 0, 5);
+            payBox.Multiline = true;
+            payBox.ReadOnly = true;
+            payBox.ScrollBars = ScrollBars.Vertical;
+            payBox.BackColor = SystemColors.Window;
+            payBox.Dock = DockStyle.Fill;
+            payBox.Height = S(120);
+            page.Controls.Add(payBox, 0, 6);
             return page;
+        }
+
+        // The quick part first; looking for payment websites reads all code and can take a while.
+        async void ScanPayments(string dir)
+        {
+            payBox.Text = "Looking for payments...";
+            try
+            {
+                var lines = new List<string>();
+                List<string> systems = null, screens = null;
+                await Task.Run(() =>
+                {
+                    systems = PaymentInfo.FindSystems(dir);
+                    screens = PaymentInfo.FindScreens(dir);
+                });
+                if (dir != projectDir || IsDisposed)
+                    return;
+                foreach (string s in systems)
+                    lines.Add("• " + s);
+                if (screens.Count > 0)
+                    lines.Add("Screens that may sell something (judged by name only): " + String.Join(", ", screens.Take(6).Select(n => n.Substring(n.LastIndexOf('.') + 1))) + (screens.Count > 6 ? " and " + (screens.Count - 6) + " more" : ""));
+                payBox.Text = String.Join("\r\n", lines.Concat(new[] { "Looking for payment websites in the code..." }));
+
+                List<string> sites = await Task.Run(() => PaymentInfo.FindGateways(dir));
+                if (dir != projectDir || IsDisposed)
+                    return;
+                if (sites.Count > 0)
+                    lines.Insert(systems.Count, "• Payment websites in the code: " + String.Join(", ", sites) + " (may also be an unused part of a library)");
+                if (lines.Count == 0)
+                    lines.Add("No known payment found. Payments the app does only on its own website or server can't be seen here.");
+                payBox.Text = String.Join("\r\n", lines);
+            }
+            catch (Exception ex)
+            {
+                if (dir == projectDir && !IsDisposed)
+                    payBox.Text = "Looking for payments failed: " + ex.Message;
+            }
         }
 
         async void ScanAds()
@@ -92,6 +139,7 @@ namespace APKEasyTool
             }
             if (dir != projectDir || IsDisposed)
                 return;
+            ScanPayments(dir); // after the ads, not at the same time: both read every file
             foreach (var sdk in found)
                 adList.Items.Add(sdk, !sdk.Disabled);
             int disabled = found.Count(x => x.Disabled);

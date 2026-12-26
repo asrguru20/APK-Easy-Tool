@@ -212,7 +212,7 @@ namespace APKEasyTool
             p2.Controls.Add(BuildIconPackagePage(tip));
             tabs.TabPages.Add(p1);
             tabs.TabPages.Add(p2);
-            var p3 = new TabPage("Remove ads") { Padding = new Padding(6) };
+            var p3 = new TabPage("Ads and payments") { Padding = new Padding(6) };
             p3.Controls.Add(BuildAdsPage());
             tabs.TabPages.Add(p3);
             var p4 = new TabPage("Fonts") { Padding = new Padding(6) };

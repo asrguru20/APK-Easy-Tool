@@ -1,3 +1,8 @@
+v1.81 (2026-12-26)
+- Edit app: the "Remove ads" tab is now "Ads and payments" and also shows which in-app payments the app has: Google Play, Cafe Bazaar, Myket and others, screens that may sell something, and payment websites in the code. It only shows them; nothing is changed
+
+-------------------------------------------------
+
 v1.80 (2026-12-26)
 - "My signing keys" (Split APK, stores, phone button): keeps your keystores in one folder on this computer, never online. Add a key file or the one in use, create a new key, choose which one signs. "Back up" writes all keys and their passwords to one file, encrypted with a password you choose; "Restore" brings them back, also on another computer
 - Preparing for Cafe Bazaar / Myket first checks the APK for what the stores usually reject: sensitive permissions, payment that doesn't work there, test builds. It also shows what makes the APK big
