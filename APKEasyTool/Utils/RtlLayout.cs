@@ -355,6 +355,7 @@ namespace APKEasyTool
         {
             string manifest = File.ReadAllText(Path.Combine(projectDir, "AndroidManifest.xml"), Encoding.UTF8);
             var themes = new HashSet<string>(Regex.Matches(manifest, @"android:theme=""@style/([^""]+)""").Cast<Match>().Select(m => m.Groups[1].Value));
+            themes.UnionWith(SplashScreen.OriginalThemes(projectDir)); // the start screen's theme, behind the one made for the splash
             foreach (string file in XmlFiles(res, "values").Where(f => Path.GetFileName(f) == "styles.xml"))
             {
                 string rel = file.Substring(projectDir.TrimEnd('\\', '/').Length + 1);

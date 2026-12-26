@@ -401,7 +401,7 @@ $why = ''
 Check 'shape: numbered placeholders may change places, others not' ([APKEasyTool.StringShape]::Validate('%1$s of %2$s', '%2$s / %1$s', [ref]$why) -and -not [APKEasyTool.StringShape]::Validate('%s of %d', '%d / %s', [ref]$why) -and -not [APKEasyTool.StringShape]::Validate('%1$s of %2$s', '%1$s / %1$s', [ref]$why))
 
 # ---------- Right-to-left layout ----------
-Add-Type -Path "$src\RtlLayout.cs" -ReferencedAssemblies System.Core, System.Drawing
+Add-Type -Path "$src\RtlLayout.cs", "$src\SplashScreen.cs" -ReferencedAssemblies System.Core, System.Drawing
 $p = NewProject
 foreach ($d in 'layout', 'values', 'drawable') { New-Item -ItemType Directory -Path "$p\res\$d" | Out-Null }
 $files = @{
@@ -491,6 +491,45 @@ foreach ($d in 'smali\com\android\billingclient', 'smali_classes2\ir\myket\billi
 $s = [APKEasyTool.PaymentInfo]::FindSystems($p)
 Check 'payments: working and left-over systems told apart' ($s.Count -eq 2 -and $s[0] -match '^Google Play - only its code' -and $s[1] -eq 'Myket')
 Check 'payments: screens and websites found' (([APKEasyTool.PaymentInfo]::FindScreens($p) -join ',') -eq 'a.b.PaywallActivity' -and ([APKEasyTool.PaymentInfo]::FindGateways($p) -join ',') -eq 'Zarinpal')
+
+# ---------- Splash screen ----------
+function SplashProject($activities, $appTheme) {
+    $d = NewProject
+    foreach ($x in 'res\values', 'res\drawable', 'smali\a') { New-Item -ItemType Directory -Path "$d\$x" | Out-Null }
+    $l = '<intent-filter><category android:name="android.intent.category.LAUNCHER"/></intent-filter>'
+    [IO.File]::WriteAllText("$d\AndroidManifest.xml", "<manifest package=`"a`"><application$appTheme>" + $activities.Replace('LAUNCH', $l) + '</application></manifest>', $utf8)
+    [IO.File]::WriteAllText("$d\res\values\styles.xml", '<resources><style name="AppTheme" parent="@style/Theme.X"><item name="android:windowBackground">@color/page</item></style><style name="SplashTheme" parent="@style/AppTheme"><item name="android:windowBackground">@drawable/splash_bg</item></style></resources>', $utf8)
+    [IO.File]::WriteAllText("$d\res\values\colors.xml", '<resources><color name="page">#ffeeeeee</color><color name="brand">#ff112233</color></resources>', $utf8)
+    [IO.File]::WriteAllText("$d\res\drawable\splash_bg.xml", '<layer-list xmlns:android="x"><item android:drawable="@color/brand"/></layer-list>', $utf8)
+    return $d
+}
+function Snapshot($d) { (Get-ChildItem $d -Recurse -File | Sort-Object FullName | ForEach-Object { $_.FullName.Substring($d.Length) + [IO.File]::ReadAllText($_.FullName) }) -join '|' }
+$logo = New-Object System.Drawing.Bitmap 50, 50
+$red = [System.Drawing.Color]::FromArgb(200, 0, 0)
+
+$p = SplashProject '<activity android:name="a.Main" android:theme="@style/SplashTheme">LAUNCH</activity><activity android:name="a.Other" android:theme="@style/SplashTheme"/>' ' android:theme="@style/AppTheme"'
+$before = Snapshot $p
+$i = [APKEasyTool.SplashScreen]::Read($p)
+Check 'splash: own theme and its color found' ($i.Found -and $i.OldAndroidToo -and $i.Color -eq '#112233')
+[APKEasyTool.SplashScreen]::Apply($p, $red, $logo)
+[APKEasyTool.SplashScreen]::Apply($p, $red, $null)
+$m = [IO.File]::ReadAllText("$p\AndroidManifest.xml"); $v = [IO.File]::ReadAllText("$p\res\values\aet_splash.xml"); $v31 = [IO.File]::ReadAllText("$p\res\values-v31\aet_splash.xml")
+Check 'splash: only the start screen gets the new theme' ($m.Contains('"a.Main" android:theme="@style/aet_splash_theme1"') -and $m.Contains('"a.Other" android:theme="@style/SplashTheme"'))
+Check 'splash: repeated and plain' ($v.Contains('parent="@style/SplashTheme"') -and $v.Contains('#C80000') -and $v.Contains('android:windowBackground') -and $v31.Contains('windowSplashScreenAnimatedIcon">@android:color/transparent') -and -not (Test-Path "$p\res\drawable-xhdpi"))
+Check 'splash: new color read back' ([APKEasyTool.SplashScreen]::Read($p).Color -eq '#C80000')
+[APKEasyTool.RtlLayout]::Apply($p, $true) | Out-Null
+Check 'splash: right-to-left still reaches the original theme' ([IO.File]::ReadAllText("$p\res\values\styles.xml") -match 'SplashTheme" parent="@style/AppTheme">\s*<item name="android:layoutDirection"')
+[APKEasyTool.RtlLayout]::Undo($p)
+[APKEasyTool.SplashScreen]::Restore($p)
+Check 'splash: restored exactly' ((Snapshot $p) -eq $before -and -not (Test-Path "$p\res\values-v31"))
+
+$p = SplashProject '<activity android:name="a.Main"/><activity-alias android:name="a.Alias" android:targetActivity="a.Main">LAUNCH</activity-alias>' ' android:theme="@style/AppTheme"'
+$before = Snapshot $p
+[APKEasyTool.SplashScreen]::Apply($p, $red, $logo)
+$m = [IO.File]::ReadAllText("$p\AndroidManifest.xml"); $v = [IO.File]::ReadAllText("$p\res\values\aet_splash.xml")
+Check 'splash: normal app theme keeps its page background' ($m.Contains('<activity android:theme="@style/aet_splash_theme1" android:name="a.Main"/>') -and -not $v.Contains('windowBackground') -and -not [APKEasyTool.SplashScreen]::Read($p).OldAndroidToo)
+[APKEasyTool.SplashScreen]::Restore($p)
+Check 'splash: start screen without a theme restored' ((Snapshot $p) -eq $before)
 
 if ($script:failures -gt 0) { Write-Host "$script:failures test(s) failed" -ForegroundColor Red; exit 1 }
 Write-Host 'All regression tests passed'

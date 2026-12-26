@@ -340,6 +340,7 @@ namespace APKEasyTool
             {
                 SetImage(newIconBox, AppEditTools.LoadImage(plan.IconPath));
                 pendingIconPath = plan.IconPath;
+                ShowSplash();
             }
             if (package && plan.Package != null)
                 newPkgBox.Text = plan.Package;

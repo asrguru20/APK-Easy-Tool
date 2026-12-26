@@ -208,7 +208,7 @@ namespace APKEasyTool
             var tabs = new TabControl { Dock = DockStyle.Fill };
             var p1 = new TabPage("Texts / translation") { Padding = new Padding(6) };
             p1.Controls.Add(textsPage);
-            var p2 = new TabPage("Icon and package name") { Padding = new Padding(6), AutoScroll = true };
+            var p2 = new TabPage("Icon, splash and package") { Padding = new Padding(6), AutoScroll = true };
             p2.Controls.Add(BuildIconPackagePage(tip));
             tabs.TabPages.Add(p1);
             tabs.TabPages.Add(p2);

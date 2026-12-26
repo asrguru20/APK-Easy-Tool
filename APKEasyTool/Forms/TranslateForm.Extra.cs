@@ -265,7 +265,7 @@ namespace APKEasyTool
             var chooseBtn = new Button { Text = "Choose image...", AutoSize = true };
             chooseBtn.Click += ChooseIcon_Click;
             var undoBtn = new Button { Text = "Keep current icon", AutoSize = true };
-            undoBtn.Click += (s, e) => { pendingIconPath = null; SetImage(newIconBox, null); };
+            undoBtn.Click += (s, e) => { pendingIconPath = null; SetImage(newIconBox, null); ShowSplash(); };
             iconRow.Controls.Add(Caption("Current:"));
             iconRow.Controls.Add(currentIconBox);
             iconRow.Controls.Add(Caption("   New:"));
@@ -279,6 +279,8 @@ namespace APKEasyTool
             iconInfo.Text = "PNG or JPG, square, 512x512 or larger works best. It is saved in every size Android needs " +
                 "(mipmap-mdpi ... xxxhdpi) and used as the launcher icon and round icon.";
             page.Controls.Add(iconInfo);
+
+            AddSplashControls(page);
 
             // Package
             page.Controls.Add(Header("Package name"));
@@ -423,6 +425,7 @@ namespace APKEasyTool
             string pkg = AppEditTools.GetPackage(projectDir);
             currentPkgLbl.Text = pkg;
             newPkgBox.Text = pkg;
+            LoadSplash();
             ScanAds();
             ScanFonts();
         }
@@ -439,6 +442,7 @@ namespace APKEasyTool
                     SetImage(newIconBox, AppEditTools.LoadImage(ofd.FileName));
                     pendingIconPath = ofd.FileName;
                     dirty = true;
+                    ShowSplash();
                 }
                 catch (Exception ex)
                 {
