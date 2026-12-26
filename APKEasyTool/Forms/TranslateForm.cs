@@ -319,10 +319,13 @@ namespace APKEasyTool
                     table.Rows.Add(kv.Key, ToDisplay(kv.Value), tr == null ? "" : ToDisplay(tr), "");
                 }
                 int pluralRows = AddPluralRows(); // texts with a number (res/values/plurals.xml)
+                var arrayRows = AddArrayRows(); // lists of texts (res/values/arrays.xml)
                 originalDisplay = new Dictionary<string, string>();
                 foreach (var kv in originals)
                     originalDisplay[kv.Key] = ToDisplay(kv.Value);
                 foreach (var kv in ReadPlurals(PluralsOriginalPath, true))
+                    originalDisplay[kv.Key] = ToDisplay(kv.Value);
+                foreach (var kv in arrayRows)
                     originalDisplay[kv.Key] = ToDisplay(kv.Value);
 
                 table.AcceptChanges();
@@ -332,7 +335,7 @@ namespace APKEasyTool
                 grid.Columns["Translation"].DefaultCellStyle.Alignment = rtl ? DataGridViewContentAlignment.MiddleRight : DataGridViewContentAlignment.MiddleLeft;
                 appNameBox.RightToLeft = rtl ? RightToLeft.Yes : RightToLeft.No;
                 applyDefaultChk.Checked = File.Exists(BackupPath);
-                AutoPickSource(originals.Count + pluralRows);
+                AutoPickSource(originals.Count + pluralRows + arrayRows.Count);
                 LoadExternalTable(rtl);
 
                 LoadAppName(originals, existing);
@@ -574,7 +577,7 @@ namespace APKEasyTool
             int applied = 0;
             foreach (string rawLine in text.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None))
             {
-                Match m = Regex.Match(rawLine.Trim().Trim('`', '*', '-', ' '), @"^([A-Za-z0-9_.]+)\s*[:：]\s?(.*)$");
+                Match m = Regex.Match(rawLine.Trim().Trim('`', '*', '-', ' '), @"^((?:plurals|arrays):[A-Za-z0-9_.]+:[a-z0-9]+|[A-Za-z0-9_.]+)\s*[:：]\s?(.*)$");
                 if (!m.Success)
                     continue;
                 DataRow row;
@@ -649,13 +652,17 @@ namespace APKEasyTool
                 // Translations that lost or changed a tag/placeholder are not written (the file keeps what it had);
                 // the auto-translate path already refuses them, this catches hand edits and old files too.
                 var broken = new List<string>();
+                var brokenKeys = new List<string>(); // plural and list names contain ':' themselves
                 foreach (string key in translations.Keys.ToList())
                 {
                     string src;
                     string why;
                     if (translations[key] != "" && originalDisplay.TryGetValue(key, out src) &&
                         !StringShape.Validate(src, translations[key], out why))
+                    {
                         broken.Add(key + ": " + why);
+                        brokenKeys.Add(key);
+                    }
                 }
                 if (broken.Count > 0)
                 {
@@ -668,15 +675,22 @@ namespace APKEasyTool
                             "may show the tag as text or crash when it shows them:\n\n" + list +
                             "\n\nSave them anyway? (No keeps the text that is already in the file for them.)",
                             Program.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
-                            foreach (string key in broken.Select(b => b.Substring(0, b.IndexOf(':'))).ToList())
+                            foreach (string key in brokenKeys)
                                 translations.Remove(key);
                     }
                     else
-                        foreach (string key in broken.Select(b => b.Substring(0, b.IndexOf(':'))).ToList())
+                        foreach (string key in brokenKeys)
                             translations.Remove(key);
                 }
 
-                // Plural rows ("plurals:name:quantity") go to plurals.xml, everything else to strings.xml.
+                // Plural rows ("plurals:name:quantity") go to plurals.xml, list items ("arrays:name:index") to
+                // arrays.xml, everything else to strings.xml.
+                var arrays = new Dictionary<string, string>();
+                foreach (string key in translations.Keys.Where(k => k.StartsWith(StringArrays.Prefix)).ToList())
+                {
+                    arrays[key] = translations[key];
+                    translations.Remove(key);
+                }
                 var plurals = new Dictionary<string, string>();
                 foreach (string key in translations.Keys.Where(k => k.StartsWith(PluralPrefix)).ToList())
                 {
@@ -686,12 +700,15 @@ namespace APKEasyTool
 
                 WriteTarget(translations);
                 WriteTargetPlurals(plurals);
+                WriteTargetArrays(arrays);
 
                 bool writeDefault = applyDefaultChk.Checked;
                 if (TranslateTargets.WritesDefault(writeDefault, renameApp && appLabelStringNames.Count > 0, File.Exists(BackupPath)))
                     WriteDefault(translations, writeDefault, renameApp ? appName : null);
                 if (writeDefault || File.Exists(PluralsBackupPath))
                     WriteDefaultPlurals(plurals, writeDefault);
+                if (writeDefault || File.Exists(ArraysBackupPath))
+                    WriteDefaultArrays(arrays, writeDefault);
 
                 if (renameApp && appLabelIsLiteral)
                     RenameLiteralLabels(appName);

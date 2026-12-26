@@ -127,20 +127,26 @@ namespace APKEasyTool
                 main.tabFw.Enabled = false;
             }
 
-            //await Task.Factory.StartNew(() =>
-            //{
-            //    if (chkForUpdate == true && Environment.GetCommandLineArgs().Length < 2 && NetworkInterface.GetIsNetworkAvailable() == true)
-            //    {
-            //        main.LogOutput(Lang.CHK_FOR_UPDATE, MainForm.Type.Info);
-            //        string ver = Updates.RemoteVersion();
-            //        if (ver != Program.Version)
-            //            main.LogOutput(Lang.Localize("update_lbl", "A new version is available:") + " " + ver, MainForm.Type.Info);
-            //        else
-            //            main.LogOutput(Lang.NO_UPDATE, MainForm.Type.Info);
-            //    }
-            //});
+            if (chkForUpdate && Environment.GetCommandLineArgs().Length < 2)
+                CheckForUpdate();
 
             InitCmdArgs();
+        }
+
+        // Options > Check for updates: one line in the log. Never holds up or disturbs the start when offline.
+        async void CheckForUpdate()
+        {
+            ReleaseInfo latest = null;
+            try
+            {
+                latest = await Task.Run(() => Updates.Latest());
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine(ex.ToString());
+            }
+            if (latest != null && Updates.IsNewer(latest.Version, Program.Version))
+                main.LogOutput(Lang.Localize("update_lbl", "A new version is available:") + " " + latest.Version + "  (click the logo to download it)", MainForm.Type.Info);
         }
 
         private void InitResources()

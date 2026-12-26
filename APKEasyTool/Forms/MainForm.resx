@@ -9118,7 +9118,7 @@ naming of "resources", "res" or "framework". </value>
     <value>True</value>
   </data>
   <data name="chkUpdateChkBox.Enabled" type="System.Boolean, mscorlib">
-    <value>False</value>
+    <value>True</value>
   </data>
   <data name="chkUpdateChkBox.ImeMode" type="System.Windows.Forms.ImeMode, System.Windows.Forms">
     <value>NoControl</value>

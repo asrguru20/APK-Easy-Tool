@@ -1,15 +1,9 @@
 ﻿using System;
-using System.Collections.Generic;
 using System.ComponentModel;
-using System.Data;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
-using System.Linq;
 using System.Net;
-using System.Net.NetworkInformation;
-using System.Text;
-using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace APKEasyTool
@@ -17,7 +11,8 @@ namespace APKEasyTool
     public partial class UpdateForm : Form
     {
         private static MainForm main;
-        string txt;
+        ReleaseInfo latest;
+        WebClient download;
 
         public UpdateForm(MainForm Main)
         {
@@ -29,52 +24,53 @@ namespace APKEasyTool
             InitializeComponent();
 
             Text = Lang.Localize("update_title", Text);
-            yourVerLbl.Text = Lang.Localize("update_lbl", yourVerLbl.Text);
-            dlXdaLbl.Text = Lang.Localize("visit_xda_link", dlXdaLbl.Text);
+            // The language files still name the original author's XDA page and Bitbucket server here.
+            dlXdaLbl.Text = "GitHub releases";
+            label2.Text = "Downloaded from GitHub";
             label75.Text = Lang.Localize("changelog_lbl", label75.Text);
             label1.Text = Lang.Localize("down_lbl", label1.Text);
-            label2.Text = Lang.Localize("down_note_lbl", label2.Text);
-            staLbl.Text = Lang.Localize("ready_stat_lbl", staLbl.Text);
             cloBtn.Text = Lang.Localize("close_btn", cloBtn.Text);
             dlBtn.Text = Lang.Localize("down_lbl", dlBtn.Text);
+            yourVerLbl.Text = Lang.Localize("update_cli_ver", "Your version: ") + " " + Program.Version;
+            newVerLbl.Text = Lang.Localize("update_svr_ver", "Latest version: ") + " ...";
+            richTextBox1.ReadOnly = true;
+            dlBtn.Enabled = false;
+            staLbl.Text = Lang.CHK_FOR_UPDATE;
 
             StartPosition = FormStartPosition.Manual;
             Location = new Point(main.Location.X + 30, main.Location.Y + 30);
+            FormClosed += (s, e) => { if (download != null) download.CancelAsync(); };
             backgroundWorker1.RunWorkerAsync();
-
-            string ver = Updates.RemoteVersion();
-            if (ver == "ERROR")
-            {
-                MessageBox.Show(Lang.Localize("update_error", "Could not connect to the server"), Program.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            }
-            newVerLbl.Text = Lang.Localize("update_svr_ver", "Latest version: ") + " " + ver;
-            yourVerLbl.Text = Lang.Localize("update_cli_ver", "Your version: ") + " " + Program.Version;
         }
 
         private void dlXdaLbl_LinkClicked(object sender, LinkLabelLinkClickedEventArgs e)
         {
-            Process.Start("https://forum.xda-developers.com/android/software-hacking/tool-apk-easy-tool-v1-02-windows-gui-t3333960");
+            Process.Start(Updates.ReleasesPage);
         }
 
-        //private void insBtn_Click(object sender, EventArgs e)
-        //{
-        //    dlBtn.Enabled = false;
-        //    staLbl.Text = Lang.DOWN_STAT_LBL;
-        //    try
-        //    {
-        //        WebClient wc = new WebClient();
-        //        wc.DownloadProgressChanged += wc_DownloadProgressChanged;
-        //        wc.DownloadFileCompleted += new AsyncCompletedEventHandler(wc_DownloadProgressCompleted);
-        //        //wc.DownloadDataCompleted += wc_DownloadProgressCompleted;
-        //        wc.DownloadFileAsync(new Uri("https://evildog1.bitbucket.io/apkeasytool/APK Easy Tool Setup.msi"),
-        //            Variables.TempPath + "APK Easy Tool Setup.msi");
-        //    }
-        //    catch (Exception ex)
-        //    {
-        //        Debug.WriteLine(ex.ToString());
-        //        MessageBox.Show(ex.Message, Program.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-        //    }
-        //}
+        private void backgroundWorker1_DoWork(object sender, DoWorkEventArgs e)
+        {
+            e.Result = Updates.Latest();
+        }
+
+        private void backgroundWorker1_RunWorkerCompleted(object sender, RunWorkerCompletedEventArgs e)
+        {
+            if (IsDisposed)
+                return;
+            if (e.Error != null)
+            {
+                newVerLbl.Text = Lang.Localize("update_svr_ver", "Latest version: ") + " ?";
+                staLbl.Text = Lang.Localize("update_error", "Could not connect to the server");
+                richTextBox1.Text = e.Error.Message + "\n\n" + Updates.ReleasesPage;
+                return;
+            }
+            latest = (ReleaseInfo)e.Result;
+            newVerLbl.Text = Lang.Localize("update_svr_ver", "Latest version: ") + " " + latest.Version;
+            richTextBox1.Text = latest.Notes;
+            bool newer = Updates.IsNewer(latest.Version, Program.Version);
+            staLbl.Text = newer ? Lang.Localize("ready_stat_lbl", "Ready.") : Lang.NO_UPDATE;
+            dlBtn.Enabled = newer && latest.FileUrl != "";
+        }
 
         private void porBtn_Click(object sender, EventArgs e)
         {
@@ -82,47 +78,63 @@ namespace APKEasyTool
             staLbl.Text = Lang.DOWNLOADING_LBL;
             try
             {
-                WebClient wc = new WebClient();
-                wc.DownloadProgressChanged += wc_DownloadProgressChanged;
-                wc.DownloadFileCompleted += new AsyncCompletedEventHandler(wc_DownloadProgressCompleted);
-                //wc.DownloadDataCompleted += wc_DownloadProgressCompleted;
-                    wc.DownloadFileAsync(new Uri("https://evildog1.bitbucket.io/apkeasytool/APK Easy Tool portable.zip"),
-                   Variables.TempPath + "APK Easy Tool portable.zip");
+                string dir = Path.Combine(Variables.TempPath, "Update");
+                Directory.CreateDirectory(dir);
+                string file = Path.Combine(dir, latest.FileName);
+                download = Updates.Client();
+                download.DownloadProgressChanged += (s, a) => { if (!IsDisposed) progressBar1.Value = a.ProgressPercentage; };
+                download.DownloadFileCompleted += (s, a) => Downloaded(file, a);
+                download.DownloadFileAsync(new Uri(latest.FileUrl), file);
             }
             catch (Exception ex)
             {
-                Debug.WriteLine(ex.ToString());
-                MessageBox.Show(ex.Message, Program.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                Failed(ex.Message);
             }
         }
 
-        void wc_DownloadProgressChanged(object sender, DownloadProgressChangedEventArgs e)
+        void Downloaded(string file, AsyncCompletedEventArgs e)
         {
-            progressBar1.Value = e.ProgressPercentage;
+            if (IsDisposed || e.Cancelled)
+                return;
+            if (e.Error != null)
+            {
+                Failed(e.Error.Message);
+                return;
+            }
+            try
+            {
+                if (!Updates.IsIntact(file, latest))
+                {
+                    File.Delete(file);
+                    Failed("The downloaded file is damaged. Please try again.");
+                    return;
+                }
+                dlBtn.Enabled = true;
+                staLbl.Text = Lang.DOWN_OK_LBL;
+                // A running program can't replace itself: show the new files and where they go.
+                Process.Start(file);
+                Process.Start("explorer.exe", "\"" + Variables.RealPath().TrimEnd('\\') + "\"");
+                MessageBox.Show(this, "The new version was downloaded and opened.\n\n1. Close APK Easy Tool.\n2. Copy everything from the zip over this folder and replace the files:\n" +
+                    Variables.RealPath(), Program.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                Failed(ex.Message);
+            }
         }
 
-        void wc_DownloadProgressCompleted(object sender, AsyncCompletedEventArgs e)
+        void Failed(string message)
         {
+            Debug.WriteLine(message);
             dlBtn.Enabled = true;
-            staLbl.Text = Lang.DOWN_OK_LBL;
-            Process.Start(Variables.TempPath + "APK Easy Tool portable.zip");
+            progressBar1.Value = 0;
+            staLbl.Text = Lang.Localize("ready_stat_lbl", "Ready.");
+            MessageBox.Show(this, message, Program.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
-
 
         private void cloBtn_Click(object sender, EventArgs e)
         {
             Close();
-        }
-
-        private void backgroundWorker1_DoWork(object sender, DoWorkEventArgs e)
-        {
-            WebClient wc = new WebClient();
-                txt = wc.DownloadString("https://evildog1.bitbucket.io/apkeasytool/clog.txt");
-        }
-
-        private void backgroundWorker1_RunWorkerCompleted(object sender, RunWorkerCompletedEventArgs e)
-        {
-            richTextBox1.Text = txt;
         }
     }
 }

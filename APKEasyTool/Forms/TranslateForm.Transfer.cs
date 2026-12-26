@@ -130,6 +130,16 @@ namespace APKEasyTool
                     if (plan.OriginalsReplaced || !oldOriginals.TryGetValue(kv.Key, out original) || original != kv.Value)
                         oldTranslations[kv.Key] = kv.Value;
                 }
+                string arraysBackup = Path.Combine(oldDir, ArraysBackupFileName), oldArrays = Path.Combine(values, "arrays.xml");
+                string arraysFile = File.Exists(arraysBackup) ? arraysBackup : oldArrays;
+                // Matched by name only: item 3 is the same text only while the list has the same length.
+                var sameLength = plan.OriginalsReplaced ? StringArrays.SameLength(arraysFile, ArraysOriginalPath) : null;
+                foreach (var kv in Displayed(ReadArrays(oldDir, arraysFile)))
+                    if (sameLength == null || sameLength.Contains(StringArrays.NameOf(kv.Key)))
+                        oldOriginals[kv.Key] = kv.Value;
+                foreach (var kv in Displayed(StringArrays.ReadTranslations(Path.Combine(target, "arrays.xml"), arraysFile)))
+                    if (sameLength == null || sameLength.Contains(StringArrays.NameOf(kv.Key)))
+                        oldTranslations[kv.Key] = kv.Value;
                 if (plan.OriginalsReplaced && arabic)
                     ProjectTransfer.AddTranslatedDefaults(oldOriginals, oldTranslations);
                 foreach (DataRow r in table.Rows)

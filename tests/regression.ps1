@@ -297,5 +297,55 @@ Check 'store: android:exported added only where it is missing' ([APKEasyTool.Abi
 $info = [APKEasyTool.AbiTools]::Parse((BinaryManifest))
 Check 'store: then the target can be raised' ([APKEasyTool.AbiTools]::CanRaiseTarget($info))
 
+# ---------- Lists of texts (res/values/arrays.xml) ----------
+Add-Type -Path "$src\StringArrays.cs" -ReferencedAssemblies System.Core, System.Xml
+$p = NewProject
+New-Item -ItemType Directory -Path "$p\res\values", "$p\res\values-fa", "$p\res\xml" | Out-Null
+$arr = "$p\res\values\arrays.xml"; $arrFa = "$p\res\values-fa\arrays.xml"
+[IO.File]::WriteAllText("$p\res\xml\prefs.xml", '<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"><ListPreference android:entries="@array/quality" android:entryValues="@array/quality_stored"/></PreferenceScreen>', $utf8)
+[IO.File]::WriteAllText($arr, '<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="quality"><item>Low</item><item>High quality</item><item>1.5x</item></string-array>
+    <string-array name="quality_stored"><item>Low</item><item>High</item></string-array>
+    <string-array name="category_ids"><item>Art</item></string-array>
+    <string-array name="modes"><item>dark_mode</item><item>light</item></string-array>
+    <string-array name="refs"><item>@string/a</item></string-array>
+    <array name="colors"><item>#ffffbb00</item></array>
+    <array name="days"><item>Monday</item><item>Tuesday</item></array>
+    <string-array name="own"><item>One day</item><item>Two days</item></string-array>
+</resources>', $utf8)
+[IO.File]::WriteAllText($arrFa, '<resources><string-array name="own"><item>یک</item><item>دو</item><item>سه</item></string-array></resources>', $utf8)
+$technical = [Func[string, bool]] { param($v) $v -notmatch '\p{L}' }
+$setText = [Action[System.Xml.XmlElement, string, string]] { param($el, $text, $key) $el.InnerText = $text }
+$o = [APKEasyTool.StringArrays]::ReadOriginals($arr, [APKEasyTool.StringArrays]::SettingValues($p), $technical)
+Check 'lists: shown texts found' ($o['arrays:quality:1'] -eq 'High quality' -and $o['arrays:days:0'] -eq 'Monday')
+Check 'lists: ids, setting values, codes, references, colours and speeds are left alone' ($o.Count -eq 6)
+Check 'lists: a list of another length is not matched by position' ([APKEasyTool.StringArrays]::ReadTranslations($arrFa, $arr).Count -eq 0)
+function XmlDoc($f) { $d = New-Object System.Xml.XmlDocument; $d.PreserveWhitespace = $true; $d.Load($f); return ,$d }
+$fa = XmlDoc $arrFa; $en = XmlDoc $arr
+$tr = Dict; foreach ($k in $o.Keys) { $tr[$k] = '' }; $tr['arrays:quality:1'] = 'کیفیت بالا'
+[APKEasyTool.StringArrays]::WriteTarget($fa, $en, $tr, $setText) | Out-Null
+$q = [APKEasyTool.StringArrays]::Items([APKEasyTool.StringArrays]::Find($fa, 'quality'))
+Check 'lists: whole list written, untranslated items keep the original' ($q.Count -eq 3 -and $q[0].InnerText -eq 'Low' -and $q[1].InnerText -eq 'کیفیت بالا' -and $q[2].InnerText -eq '1.5x')
+Check 'lists: the app''s own list of another length stays' ([APKEasyTool.StringArrays]::Items([APKEasyTool.StringArrays]::Find($fa, 'own')).Count -eq 3)
+Check 'lists: untranslated and technical lists are not written' ([APKEasyTool.StringArrays]::Find($fa, 'days') -eq $null -and [APKEasyTool.StringArrays]::Find($fa, 'quality_stored') -eq $null)
+$fa.Save($arrFa)
+$back = [APKEasyTool.StringArrays]::ReadTranslations($arrFa, $arr)
+Check 'lists: read back, original text does not count as translated' ($back.Count -eq 1 -and $back['arrays:quality:1'] -eq 'کیفیت بالا')
+$tr.Remove('arrays:quality:1') | Out-Null
+[APKEasyTool.StringArrays]::WriteTarget($fa, $en, $tr, $setText) | Out-Null
+$tr['arrays:quality:0'] = 'کم'
+[APKEasyTool.StringArrays]::Fill([APKEasyTool.StringArrays]::Find($en, 'days'), [APKEasyTool.StringArrays]::Find((XmlDoc $arr), 'days'), $null, $setText)
+Check 'lists: default list restored' ([APKEasyTool.StringArrays]::Items([APKEasyTool.StringArrays]::Find($en, 'days'))[0].InnerText -eq 'Monday')
+
+# ---------- Update from GitHub ----------
+Add-Type -Path "$src\Update.cs" -ReferencedAssemblies System.Core, System.Web.Extensions
+$rel = [APKEasyTool.Updates]::Parse('{"tag_name":"v1.80","body":"notes","html_url":"https://github.com/asrguru20/APK-Easy-Tool/releases/tag/v1.80","assets":[{"name":"a.zip","size":1,"browser_download_url":"https://example.com/a.zip"},{"name":"APK-Easy-Tool-v1.80.zip","size":3,"digest":"sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","browser_download_url":"https://github.com/asrguru20/APK-Easy-Tool/releases/download/v1.80/APK-Easy-Tool-v1.80.zip"}]}')
+Check 'update: version and zip read, files from elsewhere ignored' ($rel.Version -eq '1.80' -and $rel.FileName -eq 'APK-Easy-Tool-v1.80.zip' -and $rel.Size -eq 3)
+Check 'update: versions compared as numbers' ([APKEasyTool.Updates]::IsNewer('1.100', '1.99') -and -not [APKEasyTool.Updates]::IsNewer('1.77', '1.77') -and -not [APKEasyTool.Updates]::IsNewer('1.76', '1.77') -and -not [APKEasyTool.Updates]::IsNewer('', '1.77'))
+[IO.File]::WriteAllText("$p\u.zip", 'abc'); $ok = [APKEasyTool.Updates]::IsIntact("$p\u.zip", $rel)
+[IO.File]::WriteAllText("$p\u.zip", 'abd')
+Check 'update: damaged download refused' ($ok -and -not [APKEasyTool.Updates]::IsIntact("$p\u.zip", $rel))
+
 if ($script:failures -gt 0) { Write-Host "$script:failures test(s) failed" -ForegroundColor Red; exit 1 }
 Write-Host 'All regression tests passed'

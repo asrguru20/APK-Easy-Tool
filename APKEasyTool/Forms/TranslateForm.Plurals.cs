@@ -135,6 +135,10 @@ namespace APKEasyTool
         {
             XmlDocument doc = target.OwnerDocument;
             string name = source.GetAttribute("name");
+            // A refused translation has no entry: keep what the file has for it.
+            var kept = new Dictionary<string, string>();
+            foreach (XmlElement old in target.SelectNodes("item"))
+                kept[old.GetAttribute("quantity")] = old.InnerXml;
             while (target.HasChildNodes)
                 target.RemoveChild(target.FirstChild);
             foreach (XmlElement si in source.SelectNodes("item"))
@@ -146,6 +150,8 @@ namespace APKEasyTool
                 string tr = useTranslations ? Translated(translations, key) : null;
                 if (tr != null)
                     SetValue(item, tr, key);
+                else if (useTranslations && !translations.ContainsKey(key) && kept.ContainsKey(quantity))
+                    item.InnerXml = kept[quantity];
                 else
                     item.InnerXml = si.InnerXml;
                 target.AppendChild(doc.CreateWhitespace("\n        "));
