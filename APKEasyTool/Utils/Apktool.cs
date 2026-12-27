@@ -153,6 +153,16 @@ namespace APKEasyTool
             main.LogOutput("---------------------------\n");
             main.LogOutput(Lang.COM_APK_FILE_NOTICE + " " + Lang.CANCEL_ESC, MainForm.Type.Info);
 
+            try
+            {
+                foreach (string name in AbiTools.RemoveInvalidQueries(input))
+                    main.LogOutput("AndroidManifest.xml: removed <package android:name=\"" + name + "\"/>: not a valid package name, the build would stop on it.", MainForm.Type.Info);
+            }
+            catch (Exception ex)
+            {
+                main.LogOutput("AndroidManifest.xml could not be checked: " + ex.Message, MainForm.Type.Info);
+            }
+
             string command = GetXmx() + "-jar " + Variables.Apktool + " b" + flag +
                             " -o \"" + output + "\" \"" + input + "\"";
 

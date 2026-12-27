@@ -120,27 +120,14 @@ namespace APKEasyTool
             row1.Controls.Add(transferBtn, 6, 0);
             root.Controls.Add(row1, 0, 0);
 
-            // Row 2: app name
-            var row2 = NewRow(4);
-            row2.ColumnStyles[1] = new ColumnStyle(SizeType.Absolute, S(320));
-            appNameBox.Dock = DockStyle.Fill;
-            appNameBox.TextChanged += (s, e) => dirty = true;
-            appNameInfo.AutoSize = true;
-            appNameInfo.ForeColor = SystemColors.GrayText;
-            appNameInfo.Anchor = AnchorStyles.Left;
-            row2.Controls.Add(Lbl("App name:"), 0, 0);
-            row2.Controls.Add(appNameBox, 1, 0);
-            row2.Controls.Add(appNameInfo, 2, 0);
-            // Apps with dozens of languages: shorten the list instead of pushing the buttons out of the window.
-            row2.ColumnStyles[3] = new ColumnStyle(SizeType.Percent, 100);
+            // Row 2: languages. With dozens of them the list is shortened instead of pushing the buttons out of the window.
             langInfo.AutoSize = false;
             langInfo.AutoEllipsis = true;
             langInfo.Dock = DockStyle.Fill;
             langInfo.TextAlign = ContentAlignment.MiddleLeft;
             langInfo.ForeColor = SystemColors.GrayText;
-            langInfo.Padding = new Padding(S(24), 0, 0, 0);
-            row2.Controls.Add(langInfo, 3, 0);
-            root.Controls.Add(row2, 0, 1);
+            langInfo.Height = S(20);
+            root.Controls.Add(langInfo, 0, 1);
 
             // Row 3: search + filters + AI helpers
             // Flow panel so the toolbar wraps onto a second line on narrow windows instead of being cut off.
@@ -163,8 +150,6 @@ namespace APKEasyTool
             // applyDefaultChk is not shown: the two mode radio buttons drive it.
             applyDefaultChk.CheckedChanged += (s, e) => { dirty = true; SyncModeRadios(); };
             AddSourceControls(row3, tip);
-            row3.Controls.Add(Lbl("Search:"));
-            row3.Controls.Add(searchBox);
             row3.Controls.Add(untranslatedChk);
             row3.Controls.Add(countLbl);
             row3.Controls.Add(copyAiBtn);
@@ -197,26 +182,47 @@ namespace APKEasyTool
             grid.CellValueChanged += (s, e) => { dirty = true; UpdateCount(); };
             grid.DataError += (s, e) => { e.ThrowException = false; };
 
-            // Tabs: texts | icon & package
-            var textsPage = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
+            // Tabs: name & package | texts | icon & splash ...
+            var textsPage = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4 };
+            textsPage.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             textsPage.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             textsPage.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             textsPage.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             textsPage.Controls.Add(row3, 0, 0);
             textsPage.Controls.Add(BuildModeRow(tip), 0, 1);
-            textsPage.Controls.Add(grid, 0, 2);
+            textsPage.Controls.Add(BuildReplaceRow(tip), 0, 2);
+            textsPage.Controls.Add(grid, 0, 3);
             var tabs = new TabControl { Dock = DockStyle.Fill };
             var p1 = new TabPage("Texts / translation") { Padding = new Padding(6) };
             p1.Controls.Add(textsPage);
-            var p2 = new TabPage("Icon, splash and package") { Padding = new Padding(6), AutoScroll = true };
-            p2.Controls.Add(BuildIconPackagePage(tip));
+            var p0 = new TabPage("App name and package") { Padding = new Padding(6), AutoScroll = true };
+            p0.Controls.Add(BuildNamePage(tip));
+            var p2 = new TabPage("Icon and splash") { Padding = new Padding(6), AutoScroll = true };
+            p2.Controls.Add(BuildIconPage());
+            tabs.TabPages.Add(p0);
             tabs.TabPages.Add(p1);
             tabs.TabPages.Add(p2);
             colorsPage.Text = "Colors";
             colorsPage.Padding = new Padding(6);
             colorsPage.Controls.Add(BuildColorsPage());
             tabs.TabPages.Add(colorsPage);
-            tabs.Selected += (s, e) => { if (e.TabPage == colorsPage) LoadColors(false); };
+            picturesPage.Text = "Pictures";
+            picturesPage.Padding = new Padding(6);
+            picturesPage.Controls.Add(BuildPicturesPage());
+            tabs.TabPages.Add(picturesPage);
+            linksPage.Text = "Links";
+            linksPage.Padding = new Padding(6);
+            linksPage.Controls.Add(BuildLinksPage());
+            tabs.TabPages.Add(linksPage);
+            tabs.Selected += (s, e) =>
+            {
+                if (e.TabPage == colorsPage)
+                    LoadColors(false);
+                else if (e.TabPage == picturesPage)
+                    LoadPictures(false);
+                else if (e.TabPage == linksPage)
+                    LoadLinks(false);
+            };
             var p3 = new TabPage("Ads and payments") { Padding = new Padding(6) };
             p3.Controls.Add(BuildAdsPage());
             tabs.TabPages.Add(p3);
@@ -242,6 +248,13 @@ namespace APKEasyTool
             AcceptButton = null;
             KeyPreview = true;
             KeyDown += (s, e) => { if (e.Control && e.KeyCode == Keys.S) { e.SuppressKeyPress = true; Save(); } };
+            KeyDown += (s, e) =>
+            {
+                if (!e.Control || e.KeyCode != Keys.F && e.KeyCode != Keys.H || !searchBox.Visible)
+                    return;
+                e.SuppressKeyPress = true;
+                (e.KeyCode == Keys.F ? searchBox : replaceBox).Focus();
+            };
         }
 
         static TableLayoutPanel NewRow(int columns)
@@ -338,6 +351,7 @@ namespace APKEasyTool
                     originalDisplay[kv.Key] = ToDisplay(kv.Value);
 
                 table.AcceptChanges();
+                lastReplace.Clear();
                 grid.DataSource = table;
 
                 bool rtl = RtlLanguages.Contains(loadedLang.Split('-')[0].ToLowerInvariant());
@@ -445,7 +459,7 @@ namespace APKEasyTool
                 current = originalAppName;
 
             appNameBox.Text = current ?? "";
-            appNameInfo.Text = originalAppName == "" ? "(app name not found in the manifest)" : "Original: " + originalAppName;
+            appNameInfo.Text = originalAppName == "" ? "(app name not found in the manifest)" : originalAppName;
             appNameBox.Enabled = appLabelIsLiteral || appLabelStringNames.Count > 0;
         }
 
@@ -479,7 +493,14 @@ namespace APKEasyTool
                 return;
             var parts = new List<string>();
             string q = searchBox.Text.Trim();
-            if (q != "")
+            findPattern = TextFind.Pattern(q, wholeWordChk.Checked);
+            if (q != "" && wholeWordChk.Checked)
+            {
+                var names = table.Rows.Cast<DataRow>().Where(r => TextFind.Find(r["Original"] as string, findPattern).Count + TextFind.Find(Translation(r), findPattern).Count > 0)
+                    .Select(r => "'" + ((string)r["Name"]).Replace("'", "''") + "'").ToList();
+                parts.Add(names.Count == 0 ? "1 = 0" : "Name IN (" + String.Join(",", names) + ")");
+            }
+            else if (q != "")
             {
                 string like = EscapeLike(q);
                 parts.Add("(Name LIKE '%" + like + "%' OR Original LIKE '%" + like + "%' OR Translation LIKE '%" + like + "%')");
@@ -488,6 +509,7 @@ namespace APKEasyTool
                 parts.Add("(Translation IS NULL OR Translation = '')");
             grid.EndEdit();
             table.DefaultView.RowFilter = String.Join(" AND ", parts);
+            grid.Invalidate();
             UpdateCount();
         }
 
@@ -512,6 +534,7 @@ namespace APKEasyTool
             }
             int done = table.Rows.Cast<DataRow>().Count(r => r["Translation"] is string && ((string)r["Translation"]).Trim() != "");
             countLbl.Text = done + " / " + table.Rows.Count + " translated";
+            UpdateFound();
         }
 
         void Grid_CellFormatting(object sender, DataGridViewCellFormattingEventArgs e)
@@ -723,6 +746,7 @@ namespace APKEasyTool
 
                 if (renameApp && appLabelIsLiteral)
                     RenameLiteralLabels(appName);
+                AppLinks.Reapply(projectDir);
 
                 table.AcceptChanges();
                 dirty = false;

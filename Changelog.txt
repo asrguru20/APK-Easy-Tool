@@ -1,3 +1,23 @@
+v1.84 (2026-12-27)
+- Texts of games whose English language file is nearly empty are now found through the app's other languages
+- Help pages, lists and notes that exist once per language (help-EN.html ...) can be translated; pages become right-to-left for Persian and other such languages
+- Edit app > Pictures: replace buttons and titles whose words are part of a picture, in all sizes and languages at once; the originals can be put back
+- "Why does it crash" also starts apps on emulators such as LDPlayer
+- Edit app: app name and package name are together in the first tab
+- Cocos2d games: titles and values of right-to-left texts are no longer drawn over each other
+- Right-to-left layout: centered pictures and texts in small boxes no longer disappear
+- Right-to-left layout on every phone now also works for apps made with Jetpack Compose (their screens stayed empty)
+- Right-to-left layout: player buttons and time bars keep going from left to right; English titles no longer end up under the menu button
+- Edit app > Links: all web pages, e-mail addresses and store pages the app opens, with the words and picture of their buttons. Each can get a new address, new words and a new picture, or its original back; changes stay when the translation is saved again
+- Edit app > Colors: the main colors are now also found in apps that set them on their screens instead of the whole app, or through other theme entries
+- Edit app > Fonts: icon fonts are marked and "Replace all" leaves them alone, so icons no longer turn into empty boxes. Icon fonts replaced earlier are pointed out
+- Edit app > Fonts: "Restore original fonts" no longer deletes the font of an app that already had one from this tool when it was decompiled
+- Ads: 16 more ad networks (Appodeal, MoPub, Tapjoy, myTarget, Amazon, Moloco, Huawei...). Apps with some versions of Google ads no longer crash after the ads are removed, and apps with very long file names can be searched
+- Compile: an app that lists an invalid package name in its manifest can be built; the name is taken out and shown in the log
+- Edit app > Texts: search highlights the words found and counts them; replace them one at a time or all at once, with undo (Ctrl+F, Ctrl+H)
+
+-------------------------------------------------
+
 v1.83 (2026-12-26)
 - Edit app > Colors: see the app's main and most used colors and change them. Every place with the same color changes with it, dark mode is listed separately, and the original colors can be restored. Colors inside pictures, animations and code stay
 

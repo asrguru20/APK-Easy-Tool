@@ -4,7 +4,7 @@ using System.Windows.Forms;
 
 namespace APKEasyTool
 {
-    // Splash screen part of the "Icon, splash and package" tab.
+    // Splash screen part of the "Icon and splash" tab.
     public partial class TranslateForm
     {
         readonly PictureBox splashBox = new PictureBox();

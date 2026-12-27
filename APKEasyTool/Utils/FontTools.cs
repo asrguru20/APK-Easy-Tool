@@ -28,15 +28,29 @@ namespace APKEasyTool
             public string Scripts;
             /// <summary>Where the app uses the file (code methods, styles, layouts); null = not searched yet.</summary>
             public string UsedBy;
+            /// <summary>Its letters are icons: a text font in its place shows empty boxes.</summary>
+            public bool Icons;
             public override string ToString()
             {
                 string s = RelPath + "   [" + (Family ?? "?") + ", " + (Size / 1024) + " KB]";
                 if (!String.IsNullOrEmpty(Scripts))
                     s += "   letters: " + Scripts;
+                if (Icons)
+                    s += "   ICONS, keep";
+                else if (IconName.IsMatch(Path.GetFileNameWithoutExtension(RelPath)))
+                    s += "   ! was an icon font: the app's icons may show as boxes";
                 if (UsedBy != null)
                     s += "   |   used by: " + UsedBy;
                 return s;
             }
+        }
+
+        static readonly Regex IconName = new Regex(@"awesome|iconic|ionicon|flaticon|icon[-_ ]?font|(?<![a-z])icons?(\b|_|-|$)|glyph|material.?design|fontello|typicon|entypo|octicon|icomoon|weather.?icons|symbols?(\b|_|-|$)|materialdrawerfont|emoji", RegexOptions.IgnoreCase);
+
+        static bool IsIconFont(string family, string scripts)
+        {
+            // An ordinary font put in the place of an icon font keeps the file name, but not the family name.
+            return scripts == "symbols only" || IconName.IsMatch(family ?? "") && (scripts == null || !scripts.Contains("Persian"));
         }
 
         public static List<FontFile> FindFonts(string projectDir)
@@ -63,6 +77,8 @@ namespace APKEasyTool
                         Size = new FileInfo(f).Length
                     });
                 }
+            foreach (FontFile f in list)
+                f.Icons = IsIconFont(f.Family, f.Scripts);
             return list.OrderBy(x => x.RelPath).ToList();
         }
 
@@ -677,11 +693,22 @@ namespace APKEasyTool
                 File.Copy(kv.Value, temp, true);
                 copied[temp] = DefaultFontResName(kv.Key) + (Path.GetExtension(kv.Value).ToLowerInvariant() == ".otf" ? ".otf" : ".ttf");
             }
-            foreach (string old in Directory.GetFiles(fontDir, DefaultFontName + "*"))
-                if (!copied.ContainsKey(old))
-                    File.Delete(old);
+            // An app that was made with this tool before already has such files, and its styles use them.
+            // Those are originals to keep, and a weight the new font lacks still needs a file.
+            var before = Directory.GetFiles(fontDir, DefaultFontName + "*").Where(f => !copied.ContainsKey(f)).ToList();
+            if (!DefaultFontAdded(projectDir))
+                foreach (string old in before)
+                    Backup(projectDir, old);
+            string marker = Path.Combine(projectDir, BackupDirName, AddedMarker);
+            Directory.CreateDirectory(Path.GetDirectoryName(marker));
+            File.WriteAllText(marker, "The app font was set here; res/font/aet_font* are not the app's own unless kept in this folder.");
+            foreach (string old in before)
+                File.Delete(old);
             foreach (var kv in copied)
                 File.Move(kv.Key, Path.Combine(fontDir, kv.Value));
+            foreach (string name in before.Select(Path.GetFileNameWithoutExtension).Distinct())
+                if (!copied.Values.Any(v => Path.GetFileNameWithoutExtension(v) == name))
+                    File.Copy(files[400], Path.Combine(fontDir, name + (Path.GetExtension(files[400]).ToLowerInvariant() == ".otf" ? ".otf" : ".ttf")), true);
             foreach (var kv in files.OrderBy(k => k.Key))
                 result.Weights.Add(kv.Key + " " + Path.GetFileName(kv.Value));
 
@@ -765,10 +792,15 @@ namespace APKEasyTool
         /// <summary>Puts back every changed style/layout/font file and removes the added default font.</summary>
         public static int Restore(string projectDir)
         {
-            string backupRoot = Path.Combine(projectDir, BackupDirName);
+            string backupRoot = Path.Combine(projectDir, BackupDirName), fontDir = Path.Combine(projectDir, "res", "font");
             int n = 0;
+            // aet_font.ttf and the weights aet_font_medium.ttf ...; those the app had before come back below
+            if (DefaultFontAdded(projectDir) && Directory.Exists(fontDir))
+                foreach (string f in Directory.GetFiles(fontDir, DefaultFontName + "*"))
+                    File.Delete(f);
             if (Directory.Exists(backupRoot))
             {
+                File.Delete(Path.Combine(backupRoot, AddedMarker));
                 foreach (string f in Directory.EnumerateFiles(backupRoot, "*", SearchOption.AllDirectories))
                 {
                     File.Copy(f, Path.Combine(projectDir, f.Substring(backupRoot.Length + 1)), true);
@@ -776,19 +808,25 @@ namespace APKEasyTool
                 }
                 Directory.Delete(backupRoot, true);
             }
-            string fontDir = Path.Combine(projectDir, "res", "font");
-            if (Directory.Exists(fontDir))
-            {
-                foreach (string f in Directory.GetFiles(fontDir, DefaultFontName + "*"))
-                    File.Delete(f); // aet_font.ttf and the weights aet_font_medium.ttf ...
-                if (!Directory.EnumerateFileSystemEntries(fontDir).Any())
-                    Directory.Delete(fontDir);
-            }
+            if (Directory.Exists(fontDir) && !Directory.EnumerateFileSystemEntries(fontDir).Any())
+                Directory.Delete(fontDir);
             return n;
+        }
+
+        const string AddedMarker = "app_font_set.txt";
+
+        // Was the app font set in this project? Versions before 1.84 left no marker, but kept the styles they changed.
+        static bool DefaultFontAdded(string projectDir)
+        {
+            string root = Path.Combine(projectDir, BackupDirName), res = Path.Combine(root, "res");
+            return File.Exists(Path.Combine(root, AddedMarker)) || Directory.Exists(res) &&
+                Directory.GetDirectories(res).Any(d => Path.GetFileName(d).StartsWith("values") || Path.GetFileName(d).StartsWith("layout"));
         }
 
         static void Backup(string projectDir, string file)
         {
+            if (Path.GetFileName(file).StartsWith(DefaultFontName) && DefaultFontAdded(projectDir))
+                return; // added here, not the app's own
             string backup = Path.Combine(projectDir, BackupDirName, file.Substring(projectDir.Length + 1));
             if (File.Exists(backup))
                 return; // keep the very first original

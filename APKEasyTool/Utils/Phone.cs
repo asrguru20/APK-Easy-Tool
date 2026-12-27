@@ -215,6 +215,12 @@ namespace APKEasyTool
                     watched = package;
                     await Shell("shell am force-stop " + package);
                     string started = await Shell("shell monkey -p " + package + " -c android.intent.category.LAUNCHER 1");
+                    if (started.Contains("not found") && !started.Contains("No activities")) // LDPlayer has no "monkey"
+                    {
+                        const string icon = "-a android.intent.action.MAIN -c android.intent.category.LAUNCHER ";
+                        string activity = PhoneTools.LauncherActivity(await Shell("shell cmd package resolve-activity --brief " + icon + package), package);
+                        started = activity == null ? "No activities found" : await Shell("shell \"am start " + icon + "-n '" + activity + "'\"");
+                    }
                     if (started.Contains("No activities found"))
                     {
                         Say("This app has no icon to start it with. Open it on the phone another way; it is being watched.");

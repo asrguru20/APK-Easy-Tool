@@ -248,7 +248,7 @@ namespace APKEasyTool
         #endregion
 
         #region Icon and package
-        Control BuildIconPackagePage(ToolTip tip)
+        Control BuildIconPage()
         {
             var page = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1 };
 
@@ -281,6 +281,28 @@ namespace APKEasyTool
             page.Controls.Add(iconInfo);
 
             AddSplashControls(page);
+
+            return page;
+        }
+
+        Control BuildNamePage(ToolTip tip)
+        {
+            var page = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, ColumnCount = 1 };
+
+            page.Controls.Add(Header("App name"));
+            var nameRow = new TableLayoutPanel { AutoSize = true, ColumnCount = 2 };
+            nameRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            nameRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            appNameInfo.AutoSize = true;
+            appNameInfo.Anchor = AnchorStyles.Left;
+            appNameBox.Width = S(380);
+            appNameBox.TextChanged += (s, e) => dirty = true;
+            nameRow.Controls.Add(Lbl("Original:"), 0, 0);
+            nameRow.Controls.Add(appNameInfo, 1, 0);
+            nameRow.Controls.Add(Lbl("New:"), 0, 1);
+            nameRow.Controls.Add(appNameBox, 1, 1);
+            page.Controls.Add(nameRow);
+            page.Controls.Add(new Label { AutoSize = true, ForeColor = SystemColors.GrayText, Text = "Shown under the icon on the phone. Empty = the name is not changed." });
 
             // Package
             page.Controls.Add(Header("Package name"));
@@ -428,6 +450,11 @@ namespace APKEasyTool
             LoadSplash();
             if (colorsPage.Visible) // else when the tab is opened
                 LoadColors(false);
+            if (picturesPage.Visible)
+                LoadPictures(false);
+            linksOf = null;
+            if (linksPage.Visible)
+                LoadLinks(false);
             ScanAds();
             ScanFonts();
         }

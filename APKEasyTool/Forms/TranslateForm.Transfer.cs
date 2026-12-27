@@ -275,7 +275,7 @@ namespace APKEasyTool
                 }
                 var pkg = check(plan.Package != null ? "Package name: " + plan.Package : "Package name: same in both versions", plan.Package != null, plan.SameApp);
                 note("To install over the old version, the package name and the signing key must be the same as before.\n" +
-                    "Removed ads, changed fonts and the right-to-left layout are not brought over: do them again in their tabs.", gray);
+                    "Removed ads, changed links, fonts and the right-to-left layout are not brought over: do them again in their tabs.", gray);
 
                 var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, Margin = new Padding(3, 12, 3, 0) };
                 var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };

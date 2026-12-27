@@ -104,7 +104,7 @@ namespace APKEasyTool
                 MaximumSize = new Size(S(860), 0),
                 ForeColor = Color.FromArgb(150, 80, 0),
                 Text = "Changes are applied right away; press Compile in the main window afterwards. " +
-                    "\"Replace all\" skips fonts made only for another script (Thai, Hindi, Georgian...), so those languages keep working. " +
+                    "\"Replace all\" skips icon fonts and fonts made only for another script (Thai, Hindi, Georgian...), so icons and those languages keep working. " +
                     "Apps that choose fonts only in code (Jetpack Compose, games) may not change. Monospace and serif fonts are left alone."
             }, 0, 6);
             LoadReplacementSet();
@@ -317,19 +317,23 @@ namespace APKEasyTool
                 }
                 if (!HaveReplacementSet())
                     return;
-                var skipped = all ? targets.Where(FontTools.IsOtherScriptFont).ToList() : new System.Collections.Generic.List<FontTools.FontFile>();
+                var skipped = all ? targets.Where(f => f.Icons || FontTools.IsOtherScriptFont(f)).ToList() : new System.Collections.Generic.List<FontTools.FontFile>();
                 targets = targets.Except(skipped).ToList();
                 if (!all && FontTools.IsOtherScriptFont(targets[0]) &&
                     MessageBox.Show(this, Path.GetFileName(targets[0].RelPath) + " is made for " + targets[0].Scripts + ".\nText in that language will " +
                         "no longer show if it is replaced with " + replacementSet.Name + ". Replace it anyway?", Program.Name,
                         MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
                     return;
+                if (!all && targets[0].Icons &&
+                    MessageBox.Show(this, Path.GetFileName(targets[0].RelPath) + " holds the app's icons, not letters. If it is replaced, the icons show as empty boxes.\nReplace it anyway?", Program.Name,
+                        MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                    return;
                 var done = FontTools.ReplaceFonts(projectDir, targets, replacementSet);
                 ScanFonts();
-                fontStatus.Text = done.Count + " font file(s) replaced" + (skipped.Count > 0 ? ", " + skipped.Count + " kept (other scripts)" : "") +
+                fontStatus.Text = done.Count + " font file(s) replaced" + (skipped.Count > 0 ? ", " + skipped.Count + " kept (icons, other scripts)" : "") +
                     ". Press Compile in the main window.";
                 MessageBox.Show(this, "Replaced with " + replacementSet.Name + ":\n" + String.Join("\n", done.Take(30)) + (done.Count > 30 ? "\n..." : "") +
-                    (skipped.Count > 0 ? "\n\nKept (made for another script):\n" + String.Join("\n", skipped.Select(s => Path.GetFileName(s.RelPath) + "  [" + s.Scripts + "]")) : "") +
+                    (skipped.Count > 0 ? "\n\nKept (icons, or made for another script):\n" + String.Join("\n", skipped.Select(s => Path.GetFileName(s.RelPath) + "  [" + s.Scripts + "]")) : "") +
                     "\n\nPress Compile in the main window.", Program.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception ex)

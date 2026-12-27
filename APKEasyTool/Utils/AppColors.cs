@@ -221,21 +221,54 @@ namespace APKEasyTool
             new[] { "Page background", "android:windowBackground", "android:colorBackground" },
         };
 
-        // What the app's own theme says; the defaults of Android's libraries behind it are not the app's colours.
+        static readonly Regex LibraryTheme = new Regex(@"facebook|Translucent|Transparent|PlayCore|AppInvite|Dialog|NoDisplay|Preview|GooglePlay|Zendesk|FirebaseUI", RegexOptions.IgnoreCase);
+
+        // Themes that say what the app looks like: the app's own, that of its start screen, then the one most screens use.
+        static IEnumerable<string> Themes(string manifest)
+        {
+            Func<string, string> theme = tag => Regex.Match(tag, @"\sandroid:theme=""@style/([^""]+)""").Groups[1].Value;
+            yield return theme(Regex.Match(manifest, @"<application\b[^>]*>").Value);
+            var screens = Regex.Matches(manifest, @"<activity\b[^>]*?(?:/>|>.*?</activity>)", RegexOptions.Singleline).Cast<Match>().Select(m => m.Value).ToList();
+            foreach (string s in screens.Where(s => s.Contains("android.intent.category.LAUNCHER\"")).Select(s => theme(s.Substring(0, s.IndexOf('>') + 1))))
+                yield return s;
+            foreach (string s in screens.Select(s => theme(s.Substring(0, s.IndexOf('>') + 1))).Where(s => s != "" && !LibraryTheme.IsMatch(s)).GroupBy(s => s).OrderByDescending(g => g.Count()).Select(g => g.Key).Take(3))
+                yield return s;
+        }
+
+        // What the app's own themes say; the defaults of Android's libraries behind them are not the app's colours.
         static Dictionary<string, string> Roles(string projectDir)
         {
             var roles = new Dictionary<string, string>();
             string manifest = Path.Combine(projectDir, "AndroidManifest.xml");
-            Match theme = File.Exists(manifest) ? Regex.Match(File.ReadAllText(manifest, Encoding.UTF8), @"<application\b[^>]*\sandroid:theme=""@style/([^""]+)""") : Match.Empty;
+            if (!File.Exists(manifest))
+                return roles;
             var styles = SplashScreen.ReadStyles(projectDir);
-            string style = theme.Groups[1].Value;
-            for (int i = 0; i < 15 && styles.ContainsKey(style) && !Regex.IsMatch(style, @"^(Base|Platform|Theme|ThemeOverlay)\."); i++)
+            foreach (string theme in Themes(File.ReadAllText(manifest, Encoding.UTF8)).Distinct().ToList())
             {
+                var items = new Dictionary<string, string>();
+                string style = theme;
+                for (int i = 0; i < 15 && styles.ContainsKey(style) && !Regex.IsMatch(style, @"^(Base|Platform|Theme|ThemeOverlay)\.(AppCompat|Material|Design|V\d|Leanback|SplashScreen|Holo)"); i++)
+                {
+                    foreach (var item in styles[style].Items)
+                        if (!items.ContainsKey(item.Key))
+                            items[item.Key] = item.Value;
+                    style = styles[style].Parent;
+                }
                 foreach (string[] r in RoleNames)
                     foreach (string item in r.Skip(1))
-                        if (!roles.ContainsKey(r[0]) && styles[style].Items.ContainsKey(item))
-                            roles[r[0]] = styles[style].Items[item];
-                style = styles[style].Parent;
+                    {
+                        string value;
+                        if (roles.ContainsKey(r[0]) || !items.TryGetValue(item, out value))
+                            continue;
+                        for (int i = 0; i < 6 && value.StartsWith("?"); i++) // ?colorPrimary, ?attr/brand: another entry of the theme
+                        {
+                            string name = value.Substring(value.IndexOf('/') + 1).TrimStart('?');
+                            if (!items.TryGetValue(name, out value))
+                                value = "";
+                        }
+                        if (value.StartsWith("#") || value.StartsWith("@color/"))
+                            roles[r[0]] = value;
+                    }
             }
             return roles;
         }

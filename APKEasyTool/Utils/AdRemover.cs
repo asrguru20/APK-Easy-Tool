@@ -72,7 +72,28 @@ namespace APKEasyTool
                 Sdk("Tapsell", new[] { "ir/tapsell" }),
                 Sdk("Adivery", new[] { "com/adivery" }),
                 Sdk("Yektanet", new[] { "co/yektanet", "ir/yektanet" }),
+                Sdk("Appodeal", new[] { "com/appodeal", "com/explorestack" }),
+                Sdk("MoPub", new[] { "com/mopub" }),
+                Sdk("Tapjoy", new[] { "com/tapjoy" }),
+                Sdk("myTarget", new[] { "com/my/target" }),
+                Sdk("Amazon Ads", new[] { "com/amazon/device/ads", "com/amazon/aps/ads" }),
+                Sdk("Flurry Ads", new[] { "com/flurry/android/ads" }), // the rest of Flurry is statistics
+                Sdk("Appnext", new[] { "com/appnext" }),
+                Sdk("Moloco", new[] { "com/moloco" }),
+                Sdk("BidMachine", new[] { "io/bidmachine" }),
+                Sdk("Ogury", new[] { "com/ogury" }),
+                Sdk("Smaato", new[] { "com/smaato" }),
+                Sdk("PubMatic", new[] { "com/pubmatic" }),
+                Sdk("Bigo Ads", new[] { "sg/bigo/ads" }),
+                Sdk("Criteo", new[] { "com/criteo" }),
+                Sdk("Verve / PubNative", new[] { "net/pubnative", "com/verve" }),
+                Sdk("Huawei Ads", new[] { "com/huawei/hms/ads" }),
             };
+        }
+
+        static string Read(string file)
+        {
+            return File.ReadAllText(FontTools.LongPath(file), Encoding.UTF8);
         }
 
         static IEnumerable<string> SmaliRoots(string projectDir)
@@ -155,7 +176,7 @@ namespace APKEasyTool
             int places = 0;
             foreach (string f in AppSmaliFiles(projectDir))
             {
-                string text = File.ReadAllText(f, Encoding.UTF8);
+                string text = Read(f);
                 if (!text.Contains("Config;->get"))
                     continue;
                 foreach (Match m in RemoteGet.Matches(text))
@@ -188,7 +209,7 @@ namespace APKEasyTool
             var keys = new HashSet<string>(own.RemoteKeys);
             foreach (string f in AppSmaliFiles(projectDir))
             {
-                string text = File.ReadAllText(f, Encoding.UTF8);
+                string text = Read(f);
                 if (!text.Contains("Config;->get"))
                     continue;
                 int n = 0;
@@ -204,12 +225,12 @@ namespace APKEasyTool
                     continue;
                 string root = SmaliRoots(projectDir).First(r => f.StartsWith(r + Path.DirectorySeparatorChar));
                 string backup = Path.Combine(backupRoot, Path.GetFileName(root), f.Substring(root.Length + 1));
-                if (!File.Exists(backup))
+                if (!File.Exists(FontTools.LongPath(backup)))
                 {
-                    Directory.CreateDirectory(Path.GetDirectoryName(backup));
-                    File.Copy(f, backup);
+                    Directory.CreateDirectory(FontTools.LongPath(Path.GetDirectoryName(backup)));
+                    File.Copy(FontTools.LongPath(f), FontTools.LongPath(backup));
                 }
-                File.WriteAllText(f, updated, new UTF8Encoding(false));
+                File.WriteAllText(FontTools.LongPath(f), updated, new UTF8Encoding(false));
                 result.RemoteKeys += n;
             }
         }
@@ -224,6 +245,11 @@ namespace APKEasyTool
         static readonly Regex VoidName = new Regex(@"^(load|show|init|initialize|fetch|request|preload|start|display|present|play|cache)", RegexOptions.IgnoreCase);
         // boolean "is there an ad?" checks
         static readonly Regex BoolName = new Regex(@"^(is|has|can)(Ad)?(Loaded|Ready|Available|Cached|Valid|Initialized)", RegexOptions.IgnoreCase);
+        // "show it, and tell whether that worked": Appodeal.show(activity, type)
+        static readonly Regex ShowName = new Regex(@"^(show|showAds?|showInterstitial|showVideo|showRewarded\w*|showBanner)$");
+        // The inside of an SDK sets itself up as soon as an ad view is made; without that the app crashes
+        // ("Flags.initialize() was not called!"). There only loading and showing is switched off.
+        static readonly Regex SetupName = new Regex(@"^(init|start|request|cache|is\w*Initialized)", RegexOptions.IgnoreCase);
         static readonly Regex MethodRe = new Regex(@"^\.method ([^\r\n]*?)([\w$<>]+)\(([^)\r\n]*)\)([^\r\n]+)\r?\n.*?^\.end method", RegexOptions.Singleline | RegexOptions.Multiline);
 
         public static Result Remove(string projectDir, IEnumerable<AdSdk> sdks, Action<string> status)
@@ -242,17 +268,18 @@ namespace APKEasyTool
                 foreach (string file in SdkFiles(projectDir, sdk).ToList())
                 {
                     string rootDir = SmaliRoots(projectDir).First(r => file.StartsWith(r + Path.DirectorySeparatorChar));
-                    if (File.Exists(Path.Combine(backupRoot, Path.GetFileName(rootDir), file.Substring(rootDir.Length + 1))))
+                    if (File.Exists(FontTools.LongPath(Path.Combine(backupRoot, Path.GetFileName(rootDir), file.Substring(rootDir.Length + 1)))))
                     {
                         result.AlreadyDone++; // patched by an earlier run
                         continue;
                     }
-                    string text = File.ReadAllText(file, Encoding.UTF8);
+                    string text = Read(file);
                     int count = 0;
+                    bool inside = file.Contains(Path.DirectorySeparatorChar + "internal" + Path.DirectorySeparatorChar);
                     string patched = MethodRe.Replace(text, m =>
                     {
                         string mods = m.Groups[1].Value, name = m.Groups[2].Value, ret = m.Groups[4].Value.Trim();
-                        if (mods.Contains("abstract") || mods.Contains("native") || name.StartsWith("<"))
+                        if (mods.Contains("abstract") || mods.Contains("native") || name.StartsWith("<") || inside && SetupName.IsMatch(name))
                             return m.Value;
                         string header = ".method " + mods + name + "(" + m.Groups[3].Value + ")" + ret;
                         if (ret == "V" && VoidName.IsMatch(name))
@@ -260,7 +287,7 @@ namespace APKEasyTool
                             count++;
                             return header + "\n    .locals 0\n\n    return-void\n.end method";
                         }
-                        if (ret == "Z" && BoolName.IsMatch(name))
+                        if (ret == "Z" && (BoolName.IsMatch(name) || ShowName.IsMatch(name)))
                         {
                             count++;
                             return header + "\n    .locals 1\n\n    const/4 v0, 0x0\n\n    return v0\n.end method";
@@ -272,12 +299,12 @@ namespace APKEasyTool
 
                     string root = SmaliRoots(projectDir).First(r => file.StartsWith(r + Path.DirectorySeparatorChar));
                     string backup = Path.Combine(backupRoot, Path.GetFileName(root), file.Substring(root.Length + 1));
-                    if (!File.Exists(backup)) // keep the very first original
+                    if (!File.Exists(FontTools.LongPath(backup))) // keep the very first original
                     {
-                        Directory.CreateDirectory(Path.GetDirectoryName(backup));
-                        File.Copy(file, backup);
+                        Directory.CreateDirectory(FontTools.LongPath(Path.GetDirectoryName(backup)));
+                        File.Copy(FontTools.LongPath(file), FontTools.LongPath(backup));
                     }
-                    File.WriteAllText(file, patched, new UTF8Encoding(false));
+                    File.WriteAllText(FontTools.LongPath(file), patched, new UTF8Encoding(false));
                     result.Files++;
                     result.Methods += count;
                 }
@@ -305,7 +332,7 @@ namespace APKEasyTool
             foreach (string dir in Directory.GetDirectories(res, "layout*"))
                 foreach (string file in Directory.GetFiles(dir, "*.xml"))
                 {
-                    string text = File.ReadAllText(file, Encoding.UTF8);
+                    string text = Read(file);
                     int n = 0;
                     Func<string, bool> isAdClass = cls =>
                     {
@@ -340,12 +367,12 @@ namespace APKEasyTool
                     if (n == 0)
                         continue;
                     string backup = Path.Combine(backupRoot, file.Substring(projectDir.Length + 1));
-                    if (!File.Exists(backup))
+                    if (!File.Exists(FontTools.LongPath(backup)))
                     {
-                        Directory.CreateDirectory(Path.GetDirectoryName(backup));
-                        File.Copy(file, backup);
+                        Directory.CreateDirectory(FontTools.LongPath(Path.GetDirectoryName(backup)));
+                        File.Copy(FontTools.LongPath(file), FontTools.LongPath(backup));
                     }
-                    File.WriteAllText(file, updated, new UTF8Encoding(false));
+                    File.WriteAllText(FontTools.LongPath(file), updated, new UTF8Encoding(false));
                     count += n;
                 }
             return count;
@@ -371,8 +398,8 @@ namespace APKEasyTool
                 if (Path.GetFileName(f) == MarkerFile && Path.GetDirectoryName(f) == backupRoot)
                     continue;
                 string dest = Path.Combine(projectDir, f.Substring(backupRoot.Length + 1));
-                Directory.CreateDirectory(Path.GetDirectoryName(dest));
-                File.Copy(f, dest, true);
+                Directory.CreateDirectory(FontTools.LongPath(Path.GetDirectoryName(dest)));
+                File.Copy(FontTools.LongPath(f), FontTools.LongPath(dest), true);
                 n++;
             }
             Directory.Delete(backupRoot, true);

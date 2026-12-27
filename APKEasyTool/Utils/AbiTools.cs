@@ -228,6 +228,30 @@ namespace APKEasyTool
             return added;
         }
 
+        /// <summary>
+        /// Decompiled project: takes out <package> entries of <queries> whose name can't be a package ("my-app").
+        /// No app can have such a name, so they do nothing, but the build stops on them. Returns the names.
+        /// </summary>
+        public static List<string> RemoveInvalidQueries(string projectDir)
+        {
+            var names = new List<string>();
+            string path = Path.Combine(projectDir, "AndroidManifest.xml");
+            if (!File.Exists(path))
+                return names;
+            string text = File.ReadAllText(path, Encoding.UTF8);
+            string updated = Regex.Replace(text, @"[ \t]*<package\s+android:name=""([^""]*)""\s*/>[ \t]*\r?\n?", m =>
+            {
+                string name = m.Groups[1].Value;
+                if (Regex.IsMatch(name, @"^[A-Za-z]\w*(\.[A-Za-z]\w*)*$") || name.StartsWith("@"))
+                    return m.Value;
+                names.Add(name);
+                return "";
+            });
+            if (names.Count > 0)
+                File.WriteAllText(path, updated, new UTF8Encoding(false));
+            return names;
+        }
+
         public static bool CanRaiseTarget(ManifestInfo info)
         {
             return info.TargetSdkAt >= 0 && info.UnexportedFilters == 0;

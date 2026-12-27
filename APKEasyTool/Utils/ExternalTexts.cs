@@ -24,7 +24,7 @@ namespace APKEasyTool
     /// Files are always rebuilt from a backup of the original plus the saved translations
     /// (aet_texts_*.json), so saving is repeatable and an empty translation restores the original.
     /// </summary>
-    public static class ExternalTexts
+    public static partial class ExternalTexts
     {
         static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(false);
         public const string JsonBackupDir = "aet_backup_json";
@@ -112,6 +112,9 @@ namespace APKEasyTool
             return result.OrderBy(f => f).ToList();
         }
 
+        /// <summary>Marks texts that only the files of other languages list.</summary>
+        public const string HiddenMark = " (not in the English file)";
+
         public static List<ExtText> LoadJson(string projectDir)
         {
             var list = new List<ExtText>();
@@ -126,7 +129,12 @@ namespace APKEasyTool
                     if (Regex.IsMatch(value, @"\p{L}"))
                         list.Add(new ExtText { Key = rel + "|" + path, Original = value, Where = rel });
                 });
+                foreach (string key in HiddenKeys(projectDir, file, root))
+                    list.Add(new ExtText { Key = rel + "|/" + key, Original = key, Where = rel + HiddenMark });
             }
+            foreach (string text in ProgramTextsFor(projectDir, FindJsonLanguageFiles(projectDir)))
+                list.Add(new ExtText { Key = ProgramKey + text, Original = text, Where = ProgramMark });
+            list.AddRange(LoadHelp(projectDir));
             return list;
         }
 
@@ -172,6 +180,12 @@ namespace APKEasyTool
         /// false: write a new file for the language (en.json -> fa.json), used only if the app looks for it.</param>
         public static int SaveJson(string projectDir, Dictionary<string, string> translations, bool replace, string lang)
         {
+            return SaveJson(projectDir, translations, replace, lang, false);
+        }
+
+        /// <param name="rtl">lay out translated help pages from right to left</param>
+        public static int SaveJson(string projectDir, Dictionary<string, string> translations, bool replace, string lang, bool rtl)
+        {
             SaveSidecar(projectDir, false, lang, translations.Where(kv => kv.Value != "").ToDictionary(kv => kv.Key, kv => kv.Value));
             int files = 0;
             foreach (string file in FindJsonLanguageFiles(projectDir))
@@ -185,6 +199,17 @@ namespace APKEasyTool
                     string tr;
                     return translations.TryGetValue(rel + "|" + path, out tr) && tr != "" ? tr : value;
                 });
+                List<string> hidden = HiddenKeys(projectDir, file, root);
+                if (hidden.Count > 0) // which of the files the program asks is not known: all get it
+                    foreach (var kv in translations)
+                        if (kv.Value != "" && kv.Key.StartsWith(ProgramKey, StringComparison.Ordinal))
+                            ((IDictionary<string, object>)updated)[kv.Key.Substring(ProgramKey.Length)] = kv.Value;
+                foreach (string key in hidden)
+                {
+                    string tr;
+                    if (translations.TryGetValue(rel + "|/" + key, out tr) && tr != "")
+                        ((IDictionary<string, object>)updated)[key] = tr;
+                }
                 string json = PrettyJson(Ser().Serialize(updated));
                 if (replace)
                 {
@@ -200,7 +225,7 @@ namespace APKEasyTool
                 }
                 files++;
             }
-            return files;
+            return files + SaveHelp(projectDir, translations, replace, lang, rtl);
         }
 
         /// <summary>en.json -> fa.json, com.en.json -> com.pt-BR.json (Android "pt-rBR" -> "pt-BR").
@@ -279,6 +304,7 @@ namespace APKEasyTool
 
         static IEnumerable<string> WebFiles(string projectDir)
         {
+            HashSet<string> help = null; // pages that exist once per language: listed with the language files
             foreach (string root in WebRoots)
             {
                 string dir = Path.Combine(projectDir, root.Replace('/', '\\'));
@@ -295,6 +321,10 @@ namespace APKEasyTool
                             return false;
                         return new FileInfo(f).Length < 20 * 1024 * 1024;
                     }).ToList();
+                if (files.Count == 0)
+                    continue;
+                help = help ?? LanguageFiles(projectDir);
+                files.RemoveAll(help.Contains);
                 if (files.Count == 0)
                     continue;
                 foreach (string f in files)

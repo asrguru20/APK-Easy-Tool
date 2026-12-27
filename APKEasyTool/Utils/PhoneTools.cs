@@ -28,6 +28,13 @@ namespace APKEasyTool
     /// <summary>Turns the output of adb into something a person can act on. No phone needed: works on text only.</summary>
     public static class PhoneTools
     {
+        /// <summary>"com.x/.Main" out of what "cmd package resolve-activity --brief" prints; null when the app has no icon.</summary>
+        public static string LauncherActivity(string output, string package)
+        {
+            Match m = Regex.Match(output ?? "", @"^\s*(" + Regex.Escape(package) + @"/[\w.$]+)\s*$", RegexOptions.Multiline);
+            return m.Success ? m.Groups[1].Value : null;
+        }
+
         public static List<PhoneDevice> ParseDevices(string output)
         {
             var list = new List<PhoneDevice>();

@@ -25,11 +25,11 @@ namespace APKEasyTool
         {
             sourceBox.DropDownStyle = ComboBoxStyle.DropDownList;
             sourceBox.Width = S(230);
-            sourceBox.Items.AddRange(new object[] { "Android strings (res/values)", "Language files (JSON)", "Web app texts (JS/HTML)" });
+            sourceBox.Items.AddRange(new object[] { "Android strings (res/values)", "Language files, help pages", "Web app texts (JS/HTML)" });
             sourceBox.SelectedIndex = 0;
             tip.SetToolTip(sourceBox, "Where the app keeps its texts.\n" +
                 "Android strings: normal Android apps.\n" +
-                "Language files: games (Cocos2d ...) and apps with assets/.../en.json.\n" +
+                "Language files: games (Cocos2d ...) and apps with assets/.../en.json, and help pages that exist once per language (help-EN.html ...).\n" +
                 "Web app: Ionic / Capacitor / Cordova / React Native apps (texts inside the JS and HTML files).");
             sourceBox.SelectedIndexChanged += SourceBox_Changed;
 
@@ -46,6 +46,7 @@ namespace APKEasyTool
             rtlChk.Padding = new Padding(0, 4, 0, 0);
             tip.SetToolTip(rtlChk, "Optional. Lays the app out from right to left (menus, icons, margins).\n" +
                 "\"New language\": on phones set to that language. \"Replace the app's own texts\": on every phone.\n" +
+                "Games keep their own layout; there it stops titles and values from being drawn over each other.\n" +
                 "Applied with Save; untick and Save to take it back. Test the app afterwards.");
             rtlChk.CheckedChanged += (s, e) => dirty = true;
 
@@ -59,12 +60,19 @@ namespace APKEasyTool
         bool rtlOffered; // Visible can't tell: it is false while another tab is open
         bool ApplyRtl()
         {
-            if (currentSource != TextSource.Android || !rtlOffered)
+            if (currentSource == TextSource.Web || !rtlOffered)
                 return true;
             try
             {
                 Cursor = Cursors.WaitCursor;
-                if (rtlChk.Checked)
+                if (currentSource == TextSource.Json)
+                {
+                    if (rtlChk.Checked)
+                        GameRtl.Apply(projectDir);
+                    else
+                        GameRtl.Undo(projectDir);
+                }
+                else if (rtlChk.Checked)
                     RtlLayout.Apply(projectDir, applyDefaultChk.Checked);
                 else
                     RtlLayout.Undo(projectDir);
@@ -117,6 +125,8 @@ namespace APKEasyTool
                     pick = TextSource.Json;
                 else if (ExternalTexts.IsWebApp(projectDir))
                     pick = TextSource.Web;
+                else if (ExternalTexts.FindHelpFiles(projectDir).Count > 0)
+                    pick = TextSource.Json;
             }
             SetSource(pick);
         }
@@ -127,7 +137,9 @@ namespace APKEasyTool
             bool web = currentSource == TextSource.Web;
             singleWordsChk.Visible = web;
             bool android = currentSource == TextSource.Android;
-            rtlOffered = android && (rtl || RtlLayout.IsApplied(projectDir));
+            bool gameFixed = currentSource == TextSource.Json && GameRtl.IsApplied(projectDir);
+            rtlOffered = android ? rtl || RtlLayout.IsApplied(projectDir) : !web && (gameFixed || rtl && GameRtl.CanApply(projectDir));
+            rtlChk.Text = web || android ? "Right-to-left layout" : "Fix places of right-to-left texts";
             rtlChk.Visible = web || rtlOffered;
             grid.Columns["Where"].Visible = currentSource != TextSource.Android;
             modeAddRadio.Enabled = currentSource != TextSource.Web;
@@ -138,7 +150,7 @@ namespace APKEasyTool
             }
 
             suppressSourceChange = true;
-            rtlChk.Checked = rtl;
+            rtlChk.Checked = web ? rtl : rtlOffered && (gameFixed || ExternalTexts.LoadSidecar(projectDir, false, loadedLang).Count == 0);
             suppressSourceChange = false;
             // Games and web apps only show their own files: replacing the texts is what makes them visible.
             modeReplaceRadio.Checked = true;
@@ -158,7 +170,9 @@ namespace APKEasyTool
             }
             table.AcceptChanges();
             if (items.Count == 0)
-                SetStatus(web ? "No web texts found in assets (JS/HTML)." : "No JSON language files found in assets.");
+                SetStatus(web ? "No web texts found in assets (JS/HTML)." : "No language files or help pages found in assets.");
+            else if (!web && items.Any(x => x.Where.EndsWith(ExternalTexts.HiddenMark)))
+                SetStatus(items.Count(x => x.Where.EndsWith(ExternalTexts.HiddenMark)) + " of these texts are missing from the app's English file; they were found through its other languages.");
         }
 
         static string Lines(string s)
@@ -183,10 +197,11 @@ namespace APKEasyTool
                 }
                 bool rtl = RtlLanguages.Contains(loadedLang.Split('-')[0].ToLowerInvariant());
                 if (currentSource == TextSource.Json)
-                    ExternalTexts.SaveJson(projectDir, map, modeReplaceRadio.Checked, loadedLang);
+                    ExternalTexts.SaveJson(projectDir, map, modeReplaceRadio.Checked, loadedLang, rtl);
                 else
                     ExternalTexts.SaveWeb(projectDir, map, singleWordsChk.Checked, loadedLang, rtlChk.Checked && rtl);
                 SaveAppNameOnly();
+                AppLinks.Reapply(projectDir);
                 table.AcceptChanges();
                 dirty = false;
                 return true;

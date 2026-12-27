@@ -4,7 +4,7 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $src = Join-Path $root 'APKEasyTool\Utils'
-Add-Type -Path "$src\ExternalTexts.cs", "$src\FontTools.cs", "$src\KeystorePassword.cs", "$src\KeyVault.cs" `
+Add-Type -Path "$src\ExternalTexts.cs", "$src\HelpTexts.cs", "$src\GameRtl.cs", "$src\PictureSwap.cs", "$src\FontTools.cs", "$src\AdRemover.cs", "$src\KeystorePassword.cs", "$src\KeyVault.cs" `
     -ReferencedAssemblies System.Core, System.Web.Extensions, System.Security, System.Drawing, System.Xml, System.Xml.Linq, System.IO.Compression, System.IO.Compression.FileSystem
 Add-Type -Path "$src\StringShape.cs", "$src\TranslateTargets.cs", "$src\AiTranslator.cs", "$src\TranslationReview.cs" `
     -ReferencedAssemblies System.Core, System.Xml, System.Web.Extensions, System.Security, System.Net.Http
@@ -90,7 +90,12 @@ $empty = Dict
 [APKEasyTool.ExternalTexts]::SaveWeb($p, $empty, $false, 'fa', $false) | Out-Null
 Check 'web: empty translations restore the original' ([IO.File]::ReadAllText("$web\index-abc.js") -eq $js)
 
+[IO.File]::WriteAllText("$p\AndroidManifest.xml", "<manifest>`n    <queries>`n        <package android:name=`"com.a.b`"/>`n        <package android:name=`"my-app`"/>`n    </queries>`n</manifest>", $utf8)
+$script:queries = $p
+
 # ---------- Fonts (AET-10) ----------
+$isIcon = [APKEasyTool.FontTools].GetMethod('IsIconFont', [Reflection.BindingFlags]'NonPublic,Static')
+Check 'fonts: icon fonts told from text fonts' ($isIcon.Invoke($null, @('FontAwesome', 'Latin')) -and $isIcon.Invoke($null, @('Ionicons', 'symbols only')) -and -not $isIcon.Invoke($null, @('Vazirmatn', 'Latin, Persian x')) -and -not $isIcon.Invoke($null, @('Lato', 'Latin')) -and -not $isIcon.Invoke($null, @('Silicon Sans', 'Latin')))
 $p = NewProject
 $fontDir = Join-Path $p 'res\font'
 New-Item -ItemType Directory -Path $fontDir | Out-Null
@@ -105,13 +110,28 @@ $threw = $false
 try { [APKEasyTool.FontTools]::SetDefaultFont($p, (Join-Path $p 'missing.ttf')) | Out-Null } catch { $threw = $true }
 Check 'font: missing source file is refused, old font kept' ($threw -and (Test-Path "$fontDir\aet_font.ttf"))
 
+[IO.File]::WriteAllText("$p\AndroidManifest.xml", '<manifest><application android:theme="@style/T"/></manifest>', $utf8)
+New-Item -ItemType Directory -Force -Path "$p\res\values" | Out-Null
+[IO.File]::WriteAllText("$p\res\values\styles.xml", '<resources><style name="T"><item name="android:fontFamily">@font/aet_font</item></style><style name="B"><item name="android:fontFamily">@font/aet_font_medium</item></style><style name="C"><item name="android:fontFamily">sans-serif</item></style></resources>', $utf8)
+[IO.File]::WriteAllBytes("$fontDir\aet_font_medium.ttf", [byte[]](0, 1, 0, 0, 8, 8))
+Remove-Item $notFont
+$fontHash = { (Get-ChildItem $p -Recurse -File | Sort-Object FullName | ForEach-Object { $_.FullName + (Get-FileHash $_.FullName).Hash }) -join '|' }
+$before = & $fontHash
+$new = Join-Path ([IO.Path]::GetTempPath()) ('aet-font-' + [guid]::NewGuid() + '.ttf')
+[IO.File]::WriteAllBytes($new, [byte[]](0, 1, 0, 0, 7, 7, 7))
+[APKEasyTool.FontTools]::SetDefaultFont($p, $new) | Out-Null
+Check 'font: every weight the styles use still has a file' ((Get-Item "$fontDir\aet_font.ttf").Length -eq 7 -and (Get-Item "$fontDir\aet_font_medium.ttf").Length -eq 7)
+[APKEasyTool.FontTools]::SetDefaultFont($p, $new) | Out-Null
+[APKEasyTool.FontTools]::Restore($p) | Out-Null
+Remove-Item $new
+Check 'font: an app font from before is restored, not deleted' ((& $fontHash) -eq $before)
+
 # ---------- Keystore password at rest (AET-01) ----------
 $protected = [APKEasyTool.KeystorePassword]::Protect('s3cret!')
 Check 'password: not stored readable'      (-not $protected.Contains('s3cret') -and -not ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($protected)).Contains('s3cret')))
 Check 'password: round trip'               ([APKEasyTool.KeystorePassword]::Unprotect($protected) -eq 's3cret!')
 
 # ---------- Remove ads: code + layouts, repeatable, restorable ----------
-Add-Type -Path "$src\AdRemover.cs" -ReferencedAssemblies System.Core
 $p = NewProject
 $sm = Join-Path $p 'smali\com\google\android\gms\ads'
 New-Item -ItemType Directory -Path $sm | Out-Null
@@ -163,6 +183,16 @@ $r = [APKEasyTool.AdRemover]::Remove($p, $own, $null)
 $out = [IO.File]::ReadAllText("$app\Main.smali")
 Check 'own ads: key switched off, other keys untouched' ($r.RemoteKeys -eq 1 -and $out.Contains('"aet_off_home_screen_ads"') -and $out.Contains('"welcome_title"'))
 $again = [APKEasyTool.AdRemover]::Detect($p) | Where-Object { $_.RemoteKeys -ne $null }
+$int = Join-Path $p 'smali_classes2\com\google\android\gms\internal\ads'; $apd = Join-Path $p 'smali_classes2\com\appodeal\ads'
+New-Item -ItemType Directory -Path $int, $apd | Out-Null
+$body = "`n    .locals 1`n    invoke-static {}, Lx;->go()V`n"
+[IO.File]::WriteAllText("$int\zza.smali", ".class public Lz;`n.method public static initialize()V$body    return-void`n.end method`n`n.method public final show()V$body    return-void`n.end method`n", $utf8)
+[IO.File]::WriteAllText("$apd\Appodeal.smali", ".class public Ly;`n.method public static show(Landroid/app/Activity;I)Z$body    const/4 v0, 0x1`n    return v0`n.end method`n.method public static initialize()V$body    return-void`n.end method`n", $utf8)
+$more = @([APKEasyTool.AdRemover]::Detect($p) | Where-Object { $_.RemoteKeys -eq $null })
+[APKEasyTool.AdRemover]::Remove($p, [APKEasyTool.AdRemover+AdSdk[]]$more, $null) | Out-Null
+$z = [IO.File]::ReadAllText("$int\zza.smali"); $y = [IO.File]::ReadAllText("$apd\Appodeal.smali")
+Check 'ads: the inside of an SDK still sets itself up, but shows nothing' ($z -match 'initialize\(\)V\s+\.locals 1\s+invoke-static' -and $z -match 'show\(\)V\s+\.locals 0\s+return-void')
+Check 'ads: Appodeal found, "show" that answers yes or no is off too' (@($more | Where-Object Name -eq 'Appodeal').Count -eq 1 -and -not $y.Contains('Lx;->go') -and $y.Contains('const/4 v0, 0x0'))
 Check 'own ads: still listed and shown as disabled' ($again -and $again.Disabled -and $again.RemoteKeys.Contains('home_screen_ads'))
 [APKEasyTool.AdRemover]::Restore($p) | Out-Null
 Check 'own ads: restore brings the key back' ([IO.File]::ReadAllText("$app\Main.smali") -eq $act)
@@ -288,6 +318,8 @@ function BinaryManifest {
     return ,[APKEasyTool.AbiTools]::ReadManifest($apk)
 }
 $bin = BinaryManifest
+$bad = [APKEasyTool.AbiTools]::RemoveInvalidQueries($script:queries)
+Check 'compile: an impossible package name is taken out' ($bad.Count -eq 1 -and $bad[0] -eq 'my-app' -and [IO.File]::ReadAllText("$($script:queries)\AndroidManifest.xml") -eq "<manifest>`n    <queries>`n        <package android:name=`"com.a.b`"/>`n    </queries>`n</manifest>" -and [APKEasyTool.AbiTools]::RemoveInvalidQueries($script:queries).Count -eq 0)
 $info = [APKEasyTool.AbiTools]::Parse($bin)
 Check 'store: version code and SDKs read' ($info.VersionCode -eq 41 -and $info.MinSdk -eq 21 -and $info.TargetSdk -eq 30)
 Check 'store: missing android:exported blocks a higher target' ($info.UnexportedFilters -eq 1 -and -not [APKEasyTool.AbiTools]::CanRaiseTarget($info))
@@ -400,8 +432,15 @@ Check 'review: Persian letters corrected' ([APKEasyTool.TranslationReview]::FixP
 $why = ''
 Check 'shape: numbered placeholders may change places, others not' ([APKEasyTool.StringShape]::Validate('%1$s of %2$s', '%2$s / %1$s', [ref]$why) -and -not [APKEasyTool.StringShape]::Validate('%s of %d', '%d / %s', [ref]$why) -and -not [APKEasyTool.StringShape]::Validate('%1$s of %2$s', '%1$s / %1$s', [ref]$why))
 
+# ---------- Search and replace ----------
+Add-Type -Path "$src\TextFind.cs" -ReferencedAssemblies System.Core
+$n = 0; $any = [APKEasyTool.TextFind]::Pattern('کار', $false); $word = [APKEasyTool.TextFind]::Pattern('کار', $true)
+Check 'replace: all, and whole words only' ([APKEasyTool.TextFind]::Replace('کار کارت کار', $any, 'شغل', 99, [ref]$n) -eq 'شغل شغلت شغل' -and $n -eq 3 -and [APKEasyTool.TextFind]::Replace('کار کارت کار', $word, 'شغل', 99, [ref]$n) -eq 'شغل کارت شغل' -and $n -eq 2)
+Check 'replace: one at a time, replacement taken literally' ([APKEasyTool.TextFind]::Replace('a A', [APKEasyTool.TextFind]::Pattern('a', $false), '$0', 1, [ref]$n) -ceq '$0 A' -and $n -eq 1)
+Check 'replace: tags, placeholders and line breaks stay' ([APKEasyTool.TextFind]::Replace('<b>b</b> %1$s s\ns', [APKEasyTool.TextFind]::Pattern('b', $false), 'x', 99, [ref]$n) -eq '<b>x</b> %1$s s\ns' -and [APKEasyTool.TextFind]::Replace('%1$s s\ns n', [APKEasyTool.TextFind]::Pattern('n', $false), 'x', 99, [ref]$n) -eq '%1$s s\ns x')
+
 # ---------- Right-to-left layout ----------
-Add-Type -Path "$src\RtlLayout.cs", "$src\SplashScreen.cs", "$src\AppColors.cs" -ReferencedAssemblies System.Core, System.Drawing
+Add-Type -Path "$src\RtlLayout.cs", "$src\RtlStarter.cs", "$src\SplashScreen.cs", "$src\AppColors.cs" -ReferencedAssemblies System.Core, System.Drawing
 $p = NewProject
 foreach ($d in 'layout', 'values', 'drawable') { New-Item -ItemType Directory -Path "$p\res\$d" | Out-Null }
 $files = @{
@@ -412,6 +451,8 @@ $files = @{
     <TextView android:paddingLeft="4.0dp" android:paddingStart="5.0dp" />
     <View android:layout_gravity="left|right" />
 </LinearLayout>'
+  'res\layout\player.xml' = '<LinearLayout><TextView android:gravity="left" android:text="@string/app_name" /><RelativeLayout android:id="@id/bar"><SeekBar android:id="@id/progress" /><TextView android:text="00:00" /></RelativeLayout><LinearLayout android:id="@id/row"><ImageView android:id="@id/previous" /><ImageView android:src="@drawable/play" /><ImageView android:id="@id/next" /></LinearLayout></LinearLayout>'
+  'res\layout\volume.xml' = '<LinearLayout><SeekBar android:id="@id/volume" /><LinearLayout><ImageView android:id="@id/previous" /><ImageView android:id="@id/next" /></LinearLayout></LinearLayout>'
   'res\layout\drawer.xml' = '<androidx.drawerlayout.widget.DrawerLayout><FrameLayout /><ListView android:layout_gravity="left"><View android:layout_gravity="right" /></ListView></androidx.drawerlayout.widget.DrawerLayout>'
   'res\values\styles.xml' = '<resources>
     <style name="App" parent="@style/Base">
@@ -435,6 +476,9 @@ $a = Now 'res\layout\a.xml'
 Check 'rtl: sides follow the direction' ($a.Contains('android:gravity="start|center_vertical"') -and $a.Contains('android:text="a > b" android:paddingStart="4.0dp" android:layout_marginEnd="2.0dp" app:layout_constraintStart_toStartOf="parent"'))
 Check 'rtl: own start value and full width kept' ($a.Contains('android:paddingLeft="4.0dp" android:paddingStart="5.0dp"') -and $a.Contains('"left|right"'))
 Check 'rtl: side menu keeps its side, its content does not' ((Now 'res\layout\drawer.xml').Contains('<ListView android:layout_gravity="left"><View android:layout_gravity="end"'))
+$pl = Now 'res\layout\player.xml'
+Check 'rtl: player buttons and time bar stay left to right' ($pl.Contains('"@id/bar" android:layoutDirection="ltr"') -and $pl.Contains('"@id/progress" android:layoutDirection="ltr"') -and $pl.Contains('"@id/row" android:layoutDirection="ltr"') -and (Now 'res\layout\volume.xml') -eq $files['res\layout\volume.xml'])
+Check 'rtl: fixed labels follow the screen, not their letters' ($pl.Contains('android:gravity="start" android:text="@string/app_name" android:textAlignment="viewStart"') -and -not $a.Contains('textAlignment'))
 Check 'rtl: manifest, styles and arrows' ((Now 'AndroidManifest.xml').Contains('supportsRtl="true"') -and (Now 'res\values\styles.xml').Contains('"android:paddingStart">1.0dp') -and (Now 'res\drawable\ic_arrow_back.xml').Contains('autoMirrored="true"') -and (Now 'res\drawable\ic_skip_next.xml') -eq $files['res\drawable\ic_skip_next.xml'])
 Check 'rtl: not forced on other languages' (-not (Now 'res\values\styles.xml').Contains('layoutDirection'))
 [APKEasyTool.RtlLayout]::Apply($p, $true) | Out-Null
@@ -533,6 +577,13 @@ Check 'splash: start screen without a theme restored' ((Snapshot $p) -eq $before
 
 # ---------- App colors ----------
 $p = NewProject
+New-Item -ItemType Directory -Path "$p\res\values" -Force | Out-Null
+[IO.File]::WriteAllText("$p\AndroidManifest.xml", '<manifest xmlns:android="x"><application android:label="a"><activity android:name="fb" android:theme="@style/com_facebook_activity_theme"/><activity android:name="a.Main" android:theme="@style/Main"><intent-filter><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity></application></manifest>', $utf8)
+[IO.File]::WriteAllText("$p\res\values\styles.xml", '<resources><style name="com_facebook_activity_theme"><item name="colorPrimary">#3b5998</item></style><style name="Main" parent="@style/Theme.AppCompat"><item name="colorPrimary">?brand</item><item name="brand">@color/b</item></style><style name="Theme.AppCompat"><item name="colorAccent">#00ff00</item></style></resources>', $utf8)
+[IO.File]::WriteAllText("$p\res\values\colors.xml", '<resources><color name="b">#ff4195D3</color></resources>', $utf8)
+$g = [APKEasyTool.AppColors]::Read($p)
+Check 'colors: main color from the start screen, through another theme entry' (($g | Where-Object { $_.Roles -contains 'Primary' }).Original -eq '#4195D3' -and -not ($g | Where-Object { $_.Roles -contains 'Accent' }))
+$p = NewProject
 foreach ($x in 'values', 'values-night', 'layout', 'drawable') { New-Item -ItemType Directory -Path "$p\res\$x" | Out-Null }
 [IO.File]::WriteAllText("$p\AndroidManifest.xml", '<manifest><application android:theme="@style/AppTheme"/></manifest>', $utf8)
 [IO.File]::WriteAllText("$p\res\values\styles.xml", '<resources><style name="AppTheme" parent="@style/Theme.X"><item name="colorPrimary">@color/brand</item><item name="colorAccent">#0f0</item></style></resources>', $utf8)
@@ -556,6 +607,191 @@ $blue = [APKEasyTool.AppColors]::Read($p) | Where-Object { $_.Key -eq 'd#4195D3'
 Check 'colors: changed again, not mixed with a color of the same value' ($blue.Now -eq '#112233' -and $blue.Names.Count -eq 3 -and $blue.Roles -contains 'Primary')
 [APKEasyTool.AppColors]::Restore($p)
 Check 'colors: restored exactly' ((Snapshot $p) -eq $before)
+
+$ra = "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true`r`ncom.a.b/org.x.Main`r`n"
+Check 'phone: icon activity found without monkey' ([APKEasyTool.PhoneTools]::LauncherActivity($ra, 'com.a.b') -eq 'com.a.b/org.x.Main' -and $null -eq [APKEasyTool.PhoneTools]::LauncherActivity('No activity found', 'com.a.b'))
+
+$p = NewProject
+New-Item -ItemType Directory -Force -Path "$p\res\layout" | Out-Null
+[IO.File]::WriteAllText("$p\AndroidManifest.xml", '<manifest><application android:label="x" /></manifest>', $utf8)
+$lay = '<LinearLayout android:layout_width="match_parent"><RelativeLayout android:layout_marginLeft="3dp" android:layout_width="wrap_content"><ImageView android:layout_centerInParent="true" /></RelativeLayout><RelativeLayout android:layout_width="match_parent"><ImageView android:layout_centerInParent="true" /></RelativeLayout><RelativeLayout android:layout_width="wrap_content"><ImageView android:layout_toRightOf="@id/a" /></RelativeLayout></LinearLayout>'
+[IO.File]::WriteAllText("$p\res\layout\cells.xml", $lay, $utf8)
+[APKEasyTool.RtlLayout]::Apply($p, $false) | Out-Null
+$now = [IO.File]::ReadAllText("$p\res\layout\cells.xml")
+Check 'rtl: a box whose centered child would vanish keeps its direction' (([regex]::Matches($now, 'layoutDirection')).Count -eq 1 -and $now.Contains('wrap_content" android:layoutDirection="ltr"><ImageView android:layout_centerInParent'))
+[APKEasyTool.RtlLayout]::Undo($p)
+[APKEasyTool.RtlLayout]::Apply($p, $true) | Out-Null
+Check 'rtl: space beside that box changes sides' ([IO.File]::ReadAllText("$p\res\layout\cells.xml").Contains('android:layout_marginEnd="3dp"'))
+[APKEasyTool.RtlLayout]::Undo($p)
+Check 'rtl: that box is undone exactly' ([IO.File]::ReadAllText("$p\res\layout\cells.xml") -ceq $lay)
+
+$p = NewProject
+New-Item -ItemType Directory -Path "$p\smali_classes3\androidx\compose\ui\platform" | Out-Null
+[IO.File]::WriteAllText("$p\smali_classes3\androidx\compose\ui\platform\AndroidComposeView.smali", 'x', $utf8)
+$man = "<manifest package=`"a.b`">`n    <application android:label=`"x`" android:supportsRtl=`"true`">`n    </application>`n</manifest>"
+[IO.File]::WriteAllText("$p\AndroidManifest.xml", $man, $utf8)
+[APKEasyTool.RtlLayout]::Apply($p, $true) | Out-Null
+$now = [IO.File]::ReadAllText("$p\AndroidManifest.xml")
+Check 'rtl: Compose apps get the starter instead of the theme' ($now.Contains('android:authorities="a.b.aet_rtl"') -and (Test-Path "$p\smali_classes4\aet\RtlStart.smali"))
+[APKEasyTool.RtlLayout]::Undo($p)
+Check 'rtl: the starter is undone exactly' ([IO.File]::ReadAllText("$p\AndroidManifest.xml") -ceq $man -and -not (Test-Path "$p\smali_classes4"))
+
+$p = NewProject
+New-Item -ItemType Directory -Path "$p\smali\org\cocos2dx\lib" | Out-Null
+$sm = "$p\smali\org\cocos2dx\lib\Cocos2dxBitmap.smali"
+$ctor = "Landroid/text/StaticLayout;-><init>(Ljava/lang/CharSequence;Landroid/text/TextPaint;ILandroid/text/Layout`$Alignment;FFZ)V`n"
+$smText = ".class public Lorg/cocos2dx/lib/Cocos2dxBitmap;`n    invoke-direct/range {v10 .. v17}, " + $ctor + "    move v9, v6`n"
+[IO.File]::WriteAllText($sm, $smText, $utf8)
+$can = [APKEasyTool.GameRtl]::CanApply($p)
+[APKEasyTool.GameRtl]::Apply($p); [APKEasyTool.GameRtl]::Apply($p)
+$now = [IO.File]::ReadAllText($sm)
+Check 'game texts: side fixed once, before the text is laid out' ($can -and $now.Contains("invoke-static/range {v11 .. v14}, Laet/RtlText;") -and $now.Contains("move-result-object v14`n    invoke-direct/range {v10") -and ([regex]::Matches($now, 'aet_rtl')).Count -eq 1 -and (Test-Path "$p\smali\aet\RtlText.smali"))
+[APKEasyTool.GameRtl]::Undo($p)
+Check 'game texts: undone exactly' ([IO.File]::ReadAllText($sm) -ceq $smText -and -not (Test-Path "$p\smali\aet"))
+
+# ---------- Games with an almost empty English file, help pages, pictures ----------
+function AssetProject {
+    $d = NewProject
+    foreach ($x in 'lang', 'help', 'ui\sd', 'ui\hd') { New-Item -ItemType Directory -Path "$d\assets\$x" | Out-Null }
+    return $d
+}
+$p = AssetProject
+[IO.File]::WriteAllText("$p\assets\lang\en.json", '{"Ok.f":"OK"}', $utf8)
+[IO.File]::WriteAllText("$p\assets\lang\fr.json", '{"Ok.f":"Oui","Add Word":"Ajouter","%d Stars":"%d x","Change User":"Changer","Big":"Grand","menu_id":"x"}', $utf8)
+[IO.File]::WriteAllText("$p\assets\help\help-EN.html", '<html dir="ltr"><head><style>.a { text-align: left; padding-left: 3px; }</style></head><body><p dir="ltr">Tap <b>here</b> &amp; wait&rsquo;s</p><script>var a = "x";</script><li>Two</li></body></html>', $utf8)
+[IO.File]::WriteAllText("$p\assets\help\help-FR.html", '<p>Oui</p>', $utf8)
+[IO.File]::WriteAllText("$p\assets\help\words-EN.xml", '<l><list name="b, d (often confused)"><w name="Cat"/></list></l>', $utf8)
+[IO.File]::WriteAllText("$p\assets\help\words-FR.xml", '<l/>', $utf8)
+[IO.File]::WriteAllText("$p\assets\help\LICENSE.txt", 'Free', $utf8)
+New-Item -ItemType Directory -Path "$p\lib\arm64-v8a" | Out-Null
+$z = [string][char]0
+[IO.File]::WriteAllText("$p\lib\arm64-v8a\libgame.so", ('Far away text' + $z + ('pad' + $z) * 20 + 'Welcome to it !' + $z + 'can_not be this' + $z + 'File error here' + $z + 'Add Word' + $z + 'x' + [char]1 + 'y' + $z), $utf8)
+$x = [APKEasyTool.ExternalTexts]::LoadJson($p)
+$o = @($x | ForEach-Object { $_.Original })
+Check 'hidden texts: found through the other language, ids left out' ($o -contains 'Add Word' -and $o -contains 'Big' -and $o -contains '%d Stars' -and $o -notcontains 'menu_id')
+Check 'program texts: only next to known ones' ($o -contains 'Welcome to it !' -and $o -notcontains 'Far away text' -and $o -notcontains 'File error here')
+Check 'help pages: whole sentences, lists without their data' ($o -contains "Tap <b>here</b> &amp; wait$([char]0x2019)s" -and $o -contains 'Two' -and $o -contains 'b, d (often confused)' -and $o -notcontains 'Cat' -and $o -notcontains 'Free' -and $o -notcontains 'Oui' -and -not [APKEasyTool.ExternalTexts]::IsWebApp($p))
+$t = New-Object 'System.Collections.Generic.Dictionary[string,string]'
+foreach ($i in $x) { $t[$i.Key] = 'T:' + $i.Original }
+[APKEasyTool.ExternalTexts]::SaveJson($p, $t, $true, 'fa', $true) | Out-Null
+$j = [IO.File]::ReadAllText("$p\assets\lang\en.json"); $h = [IO.File]::ReadAllText("$p\assets\help\help-EN.html")
+Check 'hidden texts: written into the English file' ($j.Contains('"Add Word": "T:Add Word"') -and $j.Contains('"Ok.f": "T:OK"') -and $j.Contains('"Welcome to it !": "T:Welcome to it !"'))
+Check 'help pages: translated, right to left, script kept' ($h.Contains('<html dir="rtl">') -and $h.Contains('text-align: right; padding-right') -and $h.Contains('<p dir="rtl">T:Tap <b>here</b> &amp; wait') -and $h.Contains('var a = "x";'))
+Check 'help pages: list title only' ([IO.File]::ReadAllText("$p\assets\help\words-EN.xml") -eq '<l><list name="T:b, d (often confused)"><w name="Cat"/></list></l>')
+foreach ($i in $x) { $t[$i.Key] = '' }
+[APKEasyTool.ExternalTexts]::SaveJson($p, $t, $true, 'fa', $true) | Out-Null
+Check 'help pages: empty translation gives the original back' ([IO.File]::ReadAllText("$p\assets\help\help-EN.html").StartsWith('<html dir="ltr"><head><style>.a { text-align: left') -and [IO.File]::ReadAllText("$p\assets\lang\en.json") -notmatch 'Add Word')
+
+$p = AssetProject
+foreach ($s in @('sd', 40), @('hd', 80)) { foreach ($n in 'go.png', 'go-FR.png', 'other.png') { $b = New-Object System.Drawing.Bitmap $s[1], 20; $b.Save("$p\assets\ui\$($s[0])\$n"); $b.Dispose() } }
+$before = (Get-ChildItem $p -Recurse -File | Get-FileHash | ForEach-Object Hash) -join ','
+$pics = [APKEasyTool.PictureSwap]::Find($p)
+$go = $pics | Where-Object Name -eq 'go'
+Check 'pictures: sizes and languages are one entry' ($pics.Count -eq 2 -and $go.Files.Count -eq 4 -and $go.Languages -eq 1 -and $pics[0].Name -eq 'go')
+$new = New-Object System.Drawing.Bitmap 100, 100
+[APKEasyTool.PictureSwap]::Replace($p, $go, $new) | Out-Null
+$b = [APKEasyTool.PictureSwap]::Load("$p\assets\ui\hd\go-FR.png")
+Check 'pictures: replaced in the size of each file' ($b.Width -eq 80 -and $b.Height -eq 20 -and ([APKEasyTool.PictureSwap]::Find($p) | Where-Object Name -eq 'go').Changed)
+[APKEasyTool.PictureSwap]::Restore($p, $go)
+Check 'pictures: restored exactly' (((Get-ChildItem $p -Recurse -File | Get-FileHash | ForEach-Object Hash) -join ',') -eq $before -and -not (Test-Path "$p\aet_backup_pics"))
+
+Add-Type -Path "$src\AppLinks.cs", "$src\LinkLabels.cs" -ReferencedAssemblies System.Core, System.Xml
+$p = AssetProject; Get-ChildItem $p | Remove-Item -Recurse
+foreach ($x in 'smali\com\my\app', 'smali\com\other\lib', 'res\values', 'res\values-fa', 'res\values-de', 'res\layout', 'assets', 'lib\x86') { New-Item -ItemType Directory -Path "$p\$x" -Force | Out-Null }
+function Put([string]$f, [string]$t) { [IO.File]::WriteAllText("$p\$f", $t.Replace("`r`n", "`n"), $utf8) }
+Put 'AndroidManifest.xml' '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.my.app"><application><activity android:name=".Main"><intent-filter><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity></application></manifest>'
+Put 'res\values\public.xml' '<resources><public type="id" name="more" id="0x7f080001" /><public type="id" name="mail" id="0x7f080002" /><public type="id" name="share" id="0x7f080003" /></resources>'
+Put 'res\layout\main.xml' '<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"><Button android:id="@id/more" android:text="@string/more"/><LinearLayout android:id="@id/mail"><TextView android:text="Write us"/></LinearLayout><TextView android:id="@id/share" android:text="Tell friends"/></LinearLayout>'
+Put 'res\values\strings.xml' '<resources><string name="more">More apps</string><string name="terms">See &lt;a href=\"https://my.com/terms\"&gt;terms&lt;/a&gt;</string></resources>'
+Put 'res\values-fa\strings.xml' '<resources><string name="more">Apps fa</string><string name="terms">fa &lt;a href=\"https://my.com/terms\"&gt;fa terms&lt;/a&gt;</string></resources>'
+Put 'res\values-de\strings.xml' '<resources><string name="terms">de &lt;a href=\"https://my.com/terms\"&gt;de terms&lt;/a&gt;</string></resources>'
+Put 'smali\com\my\app\Main.smali' @'
+.class public Lcom/my/app/Main;
+.method public onClick(Landroid/view/View;)V
+    sparse-switch v0, :sswitch_data_0
+    :sswitch_0
+    const-string v1, "https://my.com/apps?a=1&b=2"
+    return-void
+    :sswitch_1
+    const-string v1, "mailto:me@my.com"
+    return-void
+    :sswitch_data_0
+    .sparse-switch
+        0x7f080001 -> :sswitch_0
+        0x7f080002 -> :sswitch_1
+    .end sparse-switch
+.end method
+.method list()V
+    const-string v2, "\u0633\u0644\u0627\u0645"
+    const-string v3, "https://my.com/list"
+    invoke-direct {v1, v2, v3}, Lcom/my/app/Item;-><init>(Ljava/lang/String;Ljava/lang/String;)V
+    const-string v3, "https://api.my.com/v1/words"
+    const-string v3, "http://schemas.android.com/apk/res/android"
+.end method
+'@
+Put 'smali\com\my\app\Page.smali' @'
+.class public Lcom/my/app/Page;
+.method a()V
+    const v0, 0x7f080001
+    iget-object v0, p0, Lcom/my/app/Page;->b:Landroid/widget/TextView;
+    new-instance v1, Lcom/my/app/f;
+    invoke-direct {v1, p0}, Lcom/my/app/f;-><init>(Lcom/my/app/Page;)V
+    invoke-virtual {v0, v1}, Landroid/widget/TextView;->setOnClickListener(Landroid/view/View$OnClickListener;)V
+.end method
+.method b()V
+    const p1, 0x7f080003
+    invoke-virtual {p0, p1}, Lcom/my/app/Page;->findViewById(I)Landroid/view/View;
+    move-result-object p1
+    check-cast p1, Landroid/widget/TextView;
+    iput-object p1, p0, Lcom/my/app/Page;->b:Landroid/widget/TextView;
+.end method
+'@
+Put 'smali\com\my\app\f.smali' @'
+.class Lcom/my/app/f;
+.method public onClick(Landroid/view/View;)V
+    const-string v0, "https://my.com/share?app="
+    invoke-virtual {p1, v0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {p1, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+    invoke-virtual {p1}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+.end method
+'@
+Put 'smali\com\other\lib\A.smali' '    const-string v3, "https://other.com/page"'
+Put 'assets\apps.json' '[{"title":"Word Game","package":"com.my.words","icon":"w1"},{"title":"Site","url":"https:\/\/my.com\/site"}]'
+[IO.File]::WriteAllText("$p\lib\x86\libgame.so", "x`0market://details?id=%s`0y", $utf8)
+$hash = { (Get-ChildItem $p -Recurse -File | Get-FileHash | ForEach-Object Hash) -join ',' }
+$before = & $hash
+$none = [Threading.CancellationToken]::None
+$find = { [APKEasyTool.AppLinks]::Find($p, $false, 'fa', $none) }
+$l = & $find
+$by = @{}; foreach ($x in $l) { $by[$x.Value] = $x }
+Check 'links: words of the button, its text and the text beside it' ($by['https://my.com/apps?a=1&b=2'].Label -eq 'Apps fa' -and $by['https://my.com/apps?a=1&b=2'].LabelString -eq 'more' -and $by['me@my.com'].Label -eq 'Write us' -and $by['me@my.com'].Type -eq 'E-mail' -and $by['https://my.com/list'].Label -eq ([string][char]0x633 + [char]0x644 + [char]0x627 + [char]0x645))
+Check 'links: a button kept in a field, and an address the app adds to' ($by['https://my.com/share?app='].Label -eq 'Tell friends' -and $by['https://my.com/share?app='].Continued -and -not $by['https://my.com/list'].Continued)
+Check 'links: other languages in one entry, lists with name and picture' ($by['https://my.com/terms'].Places.Count -eq 3 -and $by['https://my.com/terms'].Label -eq 'fa terms' -and $by['com.my.words'].Label -eq 'Word Game' -and $by['com.my.words'].Picture -eq 'w1' -and $by['https://my.com/site'].Label -eq 'Site')
+Check 'links: servers and libraries only when asked for' ($l.Count -eq 8 -and [APKEasyTool.AppLinks]::Find($p, $true, 'fa', $none).Count -eq 10)
+$so = $by['market://details?id=%s']
+Check 'links: what does not fit is refused' ([APKEasyTool.AppLinks]::Problem($so, 'bazaar://details?id=%s') -eq $null -and [APKEasyTool.AppLinks]::Problem($so, 'bazaar://details?id=%s&x=1') -and [APKEasyTool.AppLinks]::Problem($so, 'bazaar://details') -and [APKEasyTool.AppLinks]::Problem($by['me@my.com'], 'https://a.com') -and [APKEasyTool.AppLinks]::Problem($by['https://my.com/list'], 'https://a.com/a b'))
+[APKEasyTool.AppLinks]::Change($p, $so.Places, 'bazaar://details?id=') | Out-Null
+[APKEasyTool.AppLinks]::Change($p, $by['me@my.com'].Places, 'you@new.ir') | Out-Null
+[APKEasyTool.AppLinks]::Change($p, $by['https://my.com/list'].LabelPlaces, ([string][char]0x62F + '"')) | Out-Null
+[APKEasyTool.AppLinks]::Change($p, $by['https://my.com/apps?a=1&b=2'].Places, 'https://new.ir/?x=1&y=2') | Out-Null
+[APKEasyTool.AppLinks]::Change($p, $by['https://my.com/site'].Places, 'https://new.ir/site') | Out-Null
+[APKEasyTool.AppLinks]::Change($p, $by['https://my.com/terms'].Places, 'https://new.ir/terms?a=1&b=2') | Out-Null
+$s = [IO.File]::ReadAllText("$p\smali\com\my\app\Main.smali"); $x = [xml][IO.File]::ReadAllText("$p\res\values-de\strings.xml")
+Check 'links: written the way each file needs' ($s.Contains('"mailto:you@new.ir"') -and $s.Contains('"\u062f\""') -and $s.Contains('"https://new.ir/?x=1&y=2"') -and [IO.File]::ReadAllText("$p\assets\apps.json").Contains('"https:\/\/new.ir\/site"') -and $x.resources.string.InnerText.Contains('https://new.ir/terms?a=1&b=2') -and [IO.File]::ReadAllText("$p\lib\x86\libgame.so") -eq "x`0bazaar://details?id=`0`0`0y")
+$so = & $find | Where-Object Value -eq 'bazaar://details?id='
+Check 'links: a shortened one may grow back, and is marked' ($so.MaxLength -eq 22 -and $so.Changed)
+# a translation writes the file from its original, and adds a language
+Put 'res\values\strings.xml' '<resources><string name="new">https://my.com/other</string><string name="more">More apps</string><string name="terms">See &lt;a href=\"https://my.com/terms\"&gt;terms&lt;/a&gt;</string></resources>'
+New-Item -ItemType Directory -Path "$p\res\values-ar" | Out-Null
+Put 'res\values-ar\strings.xml' '<resources><string name="terms">https://my.com/terms</string></resources>'
+[APKEasyTool.AppLinks]::Reapply($p)
+Check 'links: changed again after the translation is saved' ([IO.File]::ReadAllText("$p\res\values\strings.xml").Contains('https://new.ir/terms') -and [IO.File]::ReadAllText("$p\res\values\strings.xml").Contains('https://my.com/other') -and [IO.File]::ReadAllText("$p\res\values-ar\strings.xml").Contains('https://new.ir/terms'))
+[IO.File]::Copy("$p\res\values\strings.xml", "$p\aet_strings_original.xml")
+foreach ($x in @(& $find)) { [APKEasyTool.AppLinks]::Change($p, [APKEasyTool.LinkPlace[]](@($x.Places) + @($x.LabelPlaces)), $null) | Out-Null }
+Check 'links: the original comes back, also in the kept original' ([IO.File]::ReadAllText("$p\aet_strings_original.xml").Contains('https://my.com/terms'))
+Remove-Item "$p\aet_strings_original.xml", "$p\res\values-ar" -Recurse
+Put 'res\values\strings.xml' '<resources><string name="more">More apps</string><string name="terms">See &lt;a href=\"https://my.com/terms\"&gt;terms&lt;/a&gt;</string></resources>'
+Check 'links: everything restored exactly' ((& $hash) -eq $before)
 
 if ($script:failures -gt 0) { Write-Host "$script:failures test(s) failed" -ForegroundColor Red; exit 1 }
 Write-Host 'All regression tests passed'

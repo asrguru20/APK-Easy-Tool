@@ -15,7 +15,7 @@ namespace APKEasyTool
     /// makes the app right-to-left on every phone, whatever its language. Every change is written down in
     /// aet_rtl.txt and undone one by one, so edits made later by other tools in the same files stay.
     /// </summary>
-    public static class RtlLayout
+    public static partial class RtlLayout
     {
         public const string RecordFile = "aet_rtl.txt";
 
@@ -65,12 +65,30 @@ namespace APKEasyTool
                 string res = Path.Combine(projectDir, "res");
                 HashSet<string> usable = UsableNames(res);
                 foreach (string file in XmlFiles(res, "layout"))
-                    Change(projectDir, file, record, result, (index, tag, parent, attrs) => FixTag(tag, parent, attrs, usable));
+                {
+                    string original = File.ReadAllText(file, Encoding.UTF8);
+                    HashSet<int> pushed = PushedOut(original), player = PlayerParts(original);
+                    Change(projectDir, file, record, result, (index, tag, parent, attrs) =>
+                    {
+                        Edit e = FixTag(tag, parent, attrs, usable);
+                        KeepOnItsSide(e, tag);
+                        if (pushed.Contains(index) || player.Contains(index))
+                        {
+                            if (everyPhone && pushed.Contains(index))
+                                MirrorSpace(e);
+                            e.Attrs += " android:layoutDirection=\"ltr\"";
+                            e.Steps.Add(new[] { "added", "android:layoutDirection=ltr", "" });
+                        }
+                        return e;
+                    });
+                }
                 FixIcons(projectDir, res, record, result);
                 foreach (string file in XmlFiles(res, "values").Where(f => Path.GetFileName(f) == "styles.xml"))
                     FixStyles(projectDir, file, record, result);
                 FixManifest(projectDir, record);
-                if (everyPhone)
+                if (everyPhone && UsesCompose(projectDir))
+                    AddStarter(projectDir, record); // Compose screens stay empty with the theme setting
+                else if (everyPhone)
                     ForceThemes(projectDir, res, record, result);
             }
             finally
@@ -197,6 +215,125 @@ namespace APKEasyTool
                 return m.Value;
             });
             return e;
+        }
+
+        static readonly Regex PushedChild = new Regex(@"\sandroid:layout_(centerInParent|centerHorizontal|alignParent(Right|End))=""true""");
+
+        // Android itself puts these children outside a RelativeLayout that is as wide as its content when it is
+        // right-to-left, so they vanish. Such a box, usually small, keeps its direction; what is inside its children turns.
+        static HashSet<int> PushedOut(string text)
+        {
+            var boxes = new HashSet<int>();
+            var open = new Stack<int>(); // the box around, or -1
+            int index = -1;
+            foreach (Match m in Tag.Matches(text))
+            {
+                if (m.Groups["close"].Success)
+                {
+                    if (open.Count > 0)
+                        open.Pop();
+                    continue;
+                }
+                index++;
+                string attrs = m.Groups["attrs"].Value;
+                if (open.Count > 0 && open.Peek() >= 0 && PushedChild.IsMatch(attrs))
+                    boxes.Add(open.Peek());
+                if (!m.Groups["end"].Value.Contains("/"))
+                    open.Push(m.Groups["name"].Value == "RelativeLayout" && attrs.Contains(" android:layout_width=\"wrap_content\"") && !attrs.Contains(" android:layoutDirection=") ? index : -1);
+            }
+            return boxes;
+        }
+
+        class Box
+        {
+            public int Index;
+            public string Tag, Keys = "";
+            public bool Fixed;
+            public readonly List<string> Children = new List<string>();
+            public readonly List<int> Bars = new List<int>();
+        }
+
+        static readonly Regex PlayKey = new Regex(@"(^|_| )(play|pause)", RegexOptions.IgnoreCase);
+        static readonly Regex BackKey = new Regex(@"(^|_| )(prev|rewind|rew(_| |$)|skip_?back|minus)", RegexOptions.IgnoreCase);
+        static readonly Regex NextKey = new Regex(@"(^|_| )(next|forward|ffwd|skip_?(next|forward)|plus)", RegexOptions.IgnoreCase);
+
+        // A player's buttons and its time bar go from left to right in every language, as on the device itself.
+        static HashSet<int> PlayerParts(string text)
+        {
+            var parts = new HashSet<int>();
+            var bars = new HashSet<int>();
+            var open = new Stack<Box>();
+            int index = -1;
+            foreach (Match m in Tag.Matches(text))
+            {
+                if (m.Groups["close"].Success)
+                {
+                    if (open.Count == 0)
+                        continue;
+                    Box b = open.Pop();
+                    if (b.Fixed)
+                        continue;
+                    if (Regex.IsMatch(b.Tag, "^(LinearLayout|RelativeLayout|FrameLayout|TableRow)$") && PlayKey.IsMatch(b.Keys) && BackKey.IsMatch(b.Keys) && NextKey.IsMatch(b.Keys))
+                        parts.Add(b.Index);
+                    if (b.Bars.Count > 0)
+                    {
+                        bars.UnionWith(b.Bars);
+                        if (b.Children.All(c => c == "SeekBar" || c == "ProgressBar" || c.EndsWith("TextView")))
+                            bars.Add(b.Index); // the bar with its times
+                    }
+                    continue;
+                }
+                index++;
+                string name = m.Groups["name"].Value, attrs = m.Groups["attrs"].Value;
+                bool own = attrs.Contains(" android:layoutDirection=");
+                if (open.Count > 0)
+                {
+                    Box parent = open.Peek();
+                    parent.Children.Add(name);
+                    foreach (Match a in Attr.Matches(attrs))
+                        if (a.Groups["name"].Value == "android:id" || a.Groups["name"].Value == "android:src" || a.Groups["name"].Value == "app:srcCompat")
+                            parent.Keys += " " + a.Groups["value"].Value.Split('/').Last();
+                    if (name == "SeekBar" && !own)
+                        parent.Bars.Add(index);
+                }
+                if (!m.Groups["end"].Value.Contains("/"))
+                    open.Push(new Box { Index = index, Tag = name, Fixed = own });
+            }
+            if (parts.Count > 0) // a bar elsewhere (volume, text size) turns with the app
+                parts.UnionWith(bars);
+            return parts;
+        }
+
+        // "Start" of a text is the side its own letters start: an English title in a right-to-left app would stay on the
+        // left, under the button that moved there. The app's fixed labels follow the screen; its content does not change.
+        static void KeepOnItsSide(Edit e, string tag)
+        {
+            if (!tag.EndsWith("TextView") || HasAttr(e.Attrs, "android:textAlignment") || !Regex.IsMatch(e.Attrs, @"\sandroid:text=""@string/"))
+                return;
+            Match g = Regex.Match(e.Attrs, @"\sandroid:gravity=""([^""]*)""");
+            if (!g.Success || !g.Groups[1].Value.Split('|').Contains("start"))
+                return;
+            e.Attrs += " android:textAlignment=\"viewStart\"";
+            e.Steps.Add(new[] { "added", "android:textAlignment=viewStart", "" });
+        }
+
+        // Space at the start of a box that keeps its direction would stay on the left: say end (and the other way round).
+        // With space on both sides nothing is done: two names changing places could not be told apart when undone.
+        static void MirrorSpace(Edit e)
+        {
+            foreach (string kind in new[] { "android:layout_margin", "android:padding" })
+            {
+                bool start = HasAttr(e.Attrs, kind + "Start");
+                if (start == HasAttr(e.Attrs, kind + "End"))
+                    continue;
+                string now = kind + (start ? "Start" : "End"), then = kind + (start ? "End" : "Start");
+                e.Attrs = e.Attrs.Replace(" " + now + "=\"", " " + then + "=\"");
+                string[] step = e.Steps.FirstOrDefault(s => s[0] == "name" && s[1] == now);
+                if (step != null)
+                    step[1] = then;
+                else
+                    e.Steps.Add(new[] { "name", then, now });
+            }
         }
 
         static string RelativeGravity(string value)
@@ -394,8 +531,8 @@ namespace APKEasyTool
                 if (g.Any(p => p[0] == "created"))
                 {
                     File.Delete(file);
-                    string dir = Path.GetDirectoryName(file);
-                    if (!Directory.EnumerateFileSystemEntries(dir).Any())
+                    string root = projectDir.TrimEnd('\\', '/');
+                    for (string dir = Path.GetDirectoryName(file); dir.Length > root.Length && !Directory.EnumerateFileSystemEntries(dir).Any(); dir = Path.GetDirectoryName(dir))
                         Directory.Delete(dir);
                     continue;
                 }
@@ -419,6 +556,8 @@ namespace APKEasyTool
                     });
                 foreach (string[] p in g.Where(p => p[0] == "manifest"))
                     updated = Application.Replace(updated, m => Supports.Replace(m.Value, p[4] == "" ? "" : " android:supportsRtl=\"" + p[4] + "\"", 1), 1);
+                if (g.Any(p => p[0] == "starter"))
+                    updated = Starter.Replace(updated, "");
                 if (updated != text)
                     File.WriteAllText(file, updated, new UTF8Encoding(false));
             }
